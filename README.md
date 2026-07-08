@@ -9,6 +9,8 @@ OpenAI-compatible model endpoint).
 Everything runs locally. No GitHub, GitLab, or cloud service is required —
 the only external dependency is whichever executor backend you configure.
 
+Loom was built using spec-driven development with Claude. See the original spec at SPEC.md.
+
 ## Status
 
 This is a working MVP, not the full spec. Conservative-mode planning,
