@@ -1,0 +1,180 @@
+"""Loom CLI: init/new/plan/run/status/dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+from pathlib import Path
+
+import typer
+
+from loom.agents.planner import Planner
+from loom.agents.reviewer import Reviewer
+from loom.agents.worker import Worker
+from loom.config import LoomConfig
+from loom.dashboard.api import DashboardAPI
+from loom.executors.registry import build_executor
+from loom.git.workspace import GitWorkspace
+from loom.init import NotAGitRepository, init_repo
+from loom.prompts.engine import PromptEngine
+from loom.scheduler.events import EventBus
+from loom.scheduler.scheduler import Scheduler
+from loom.tickets.model import Status, Ticket
+from loom.tickets.store import TicketStore
+
+app = typer.Typer(help="Loom: local-first multi-agent development orchestration.")
+
+
+def _repo_root() -> Path:
+    return Path.cwd()
+
+
+def _require_ai_dir(repo_root: Path) -> Path:
+    ai_dir = repo_root / ".ai"
+    if not ai_dir.exists():
+        typer.secho(
+            "No .ai/ directory found. Run 'loom init' first.", fg=typer.colors.RED
+        )
+        raise typer.Exit(code=1)
+    return ai_dir
+
+
+@app.command()
+def init() -> None:
+    """Initialize Loom in the current git repository."""
+    repo_root = _repo_root()
+    try:
+        created = init_repo(repo_root)
+    except NotAGitRepository as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+
+    if not created:
+        typer.echo("Loom is already initialized here.")
+        return
+    typer.secho("Initialized Loom:", fg=typer.colors.GREEN)
+    for path in created:
+        typer.echo(f"  created {path.relative_to(repo_root)}")
+
+
+@app.command()
+def new(file: Path = typer.Argument(None, help="Pre-written ticket file to ingest.")) -> None:
+    """Create a new ticket."""
+    repo_root = _repo_root()
+    ai_dir = _require_ai_dir(repo_root)
+    store = TicketStore(ai_dir / "tickets")
+
+    if file is not None:
+        ticket = Ticket.from_markdown(file.read_text(encoding="utf-8"))
+        store.save(ticket)
+        typer.secho(f"Ingested ticket #{ticket.id}: {ticket.title}", fg=typer.colors.GREEN)
+        return
+
+    ticket = Ticket(
+        id=store.next_id(),
+        title="New ticket",
+        status=Status.BACKLOG,
+        sections={
+            "Description": "",
+            "Acceptance Criteria": "",
+            "Constraints": "",
+            "Notes": "",
+        },
+    )
+    store.save(ticket)
+    path = store.path_for(ticket.id)
+
+    editor = os.environ.get("EDITOR")
+    if editor:
+        subprocess.run([editor, str(path)])
+    else:
+        typer.echo(f"Created {path.relative_to(repo_root)} — edit it, then set status to Ready.")
+
+
+@app.command()
+def plan(spec_file: Path) -> None:
+    """Plan tickets from a specification file."""
+    repo_root = _repo_root()
+    ai_dir = _require_ai_dir(repo_root)
+    config = LoomConfig.load_from_repo(repo_root)
+
+    store = TicketStore(ai_dir / "tickets")
+    executor = build_executor(config.executor)
+    prompt_engine = PromptEngine(standards_path=ai_dir / "standards.md")
+    planner = Planner(executor, prompt_engine, store, repo_root=repo_root)
+
+    spec_text = spec_file.read_text(encoding="utf-8")
+    tickets = asyncio.run(planner.plan_from_spec(spec_text))
+
+    typer.secho(f"Created {len(tickets)} ticket(s):", fg=typer.colors.GREEN)
+    for ticket in tickets:
+        deps = f" (depends on {ticket.depends_on})" if ticket.depends_on else ""
+        typer.echo(f"  #{ticket.id} {ticket.title}{deps}")
+
+
+@app.command()
+def run() -> None:
+    """Run the scheduler: implement and review all currently-ready tickets."""
+    repo_root = _repo_root()
+    ai_dir = _require_ai_dir(repo_root)
+    config = LoomConfig.load_from_repo(repo_root)
+
+    store = TicketStore(ai_dir / "tickets")
+    git_workspace = GitWorkspace(repo_root)
+    executor = build_executor(config.executor)
+    prompt_engine = PromptEngine(standards_path=ai_dir / "standards.md")
+    worker = Worker(executor, prompt_engine, git_workspace)
+    reviewer = Reviewer(executor, prompt_engine, git_workspace)
+    event_bus = EventBus(log_path=ai_dir / "logs" / "events.log")
+    scheduler = Scheduler(
+        store, worker, reviewer, config, state_dir=ai_dir / "state", event_bus=event_bus
+    )
+
+    def _log(event) -> None:
+        suffix = f" ticket #{event.ticket_id}" if event.ticket_id is not None else ""
+        typer.echo(f"[{event.type}]{suffix}")
+
+    event_bus.subscribe(_log)
+    asyncio.run(scheduler.run_once())
+
+
+@app.command()
+def status() -> None:
+    """Show ticket queue, active worktrees, and recent activity."""
+    repo_root = _repo_root()
+    _require_ai_dir(repo_root)
+    api = DashboardAPI(repo_root)
+
+    grouped = api.tickets_by_status()
+    typer.secho("Tickets:", fg=typer.colors.CYAN)
+    for s in Status:
+        tickets = grouped[s]
+        if tickets:
+            typer.echo(f"  {s.value}: " + ", ".join(f"#{t.id} {t.title}" for t in tickets))
+
+    state = api.state_snapshot()
+    worktrees = state.get("active_worktrees", {})
+    typer.secho(f"\nActive worktrees: {len(worktrees)}", fg=typer.colors.CYAN)
+    for ticket_id, info in worktrees.items():
+        typer.echo(f"  #{ticket_id} -> {info['branch']} ({info['path']})")
+
+    suggestions = api.pending_suggestions()
+    if suggestions:
+        typer.secho(f"\nPending suggestions: {len(suggestions)}", fg=typer.colors.YELLOW)
+        for path in suggestions:
+            typer.echo(f"  {path.name}")
+
+
+@app.command()
+def dashboard() -> None:
+    """Launch the terminal dashboard."""
+    from loom.dashboard.tui import run_dashboard
+
+    repo_root = _repo_root()
+    _require_ai_dir(repo_root)
+    run_dashboard(repo_root)
+
+
+if __name__ == "__main__":
+    app()
