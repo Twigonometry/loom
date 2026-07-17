@@ -1,0 +1,59 @@
+# Field descriptors for `loom configure`. Add an entry here whenever a new
+# field is added to LoomConfig (loom/config.py) — the wizard needs no code
+# changes, it just walks this list.
+#
+# Fields:
+#   path:     dotted path into the LoomConfig structure (required)
+#   prompt:   text shown to the user (required)
+#   default:  fallback value when no config exists yet and nothing typed
+#   choices:  optional list — renders as a restricted choice prompt
+#   type:     "str" (default), "int", or "bool"
+#   secret:   optional bool — hides input (e.g. API keys)
+
+- path: executor.provider
+  prompt: Executor provider
+  default: mock
+  choices: [mock, claude-code, openai]
+
+- path: executor.model
+  prompt: Model name
+  default: null
+
+- path: executor.endpoint
+  prompt: Endpoint URL (required for provider openai)
+  default: null
+
+- path: executor.api_key
+  prompt: API key (leave blank if not required)
+  default: null
+  secret: true
+
+- path: autonomous.enabled
+  prompt: Enable autonomous mode
+  default: false
+  type: bool
+
+- path: autonomous.max_generated_tickets
+  prompt: Max auto-generated tickets (autonomous mode)
+  default: 20
+  type: int
+
+- path: autonomous.max_active_worktrees
+  prompt: Max active worktrees
+  default: 4
+  type: int
+
+- path: autonomous.max_parallel_agents
+  prompt: Max parallel agents
+  default: 4
+  type: int
+
+- path: autonomous.max_review_iterations
+  prompt: Max review iterations before a ticket is Blocked
+  default: 3
+  type: int
+
+- path: autonomous.max_dependency_depth
+  prompt: Max ticket dependency depth
+  default: 4
+  type: int

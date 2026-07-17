@@ -1,18 +1,21 @@
-"""Loom CLI: init/new/plan/work/status/dashboard."""
+"""Loom CLI: init/new/plan/work/status/dashboard/configure."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import subprocess
+import sys
 from pathlib import Path
 
+import click
 import typer
 
 from loom.agents.planner import Planner
 from loom.agents.reviewer import Reviewer
 from loom.agents.worker import Worker
 from loom.config import LoomConfig
+from loom.config_template import get_nested, load_descriptors, set_nested
 from loom.dashboard.api import DashboardAPI
 from loom.executors.registry import build_executor
 from loom.git.workspace import GitWorkspace
@@ -72,6 +75,51 @@ def init() -> None:
                 typer.echo(f"  {entry}")
         else:
             typer.echo(".gitignore already covers these paths.")
+
+
+@app.command()
+def configure() -> None:
+    """Interactively edit .loom/config.yaml."""
+    repo_root = _repo_root()
+    loom_dir = _require_loom_dir(repo_root)
+    config_path = loom_dir / "config.yaml"
+
+    existing_data = LoomConfig.load(config_path).model_dump() if config_path.exists() else {}
+
+    answers: dict = {}
+    for descriptor in load_descriptors():
+        path = descriptor["path"]
+        current = get_nested(existing_data, path)
+        default = current if current is not None else descriptor.get("default")
+        field_type = descriptor.get("type", "str")
+        prompt_text = descriptor.get("prompt", path)
+
+        if field_type == "bool":
+            value = typer.prompt(prompt_text, default=bool(default), show_default=True, type=bool)
+        elif field_type == "int":
+            value = typer.prompt(prompt_text, default=int(default), show_default=True, type=int)
+        else:
+            click_type = click.Choice(descriptor["choices"]) if "choices" in descriptor else str
+            display_default = default if default is not None else ""
+            # getpass (behind hide_input=True) reads the controlling terminal
+            # directly, bypassing redirected stdin — only mask input when
+            # stdin is an actual interactive terminal, else it hangs forever
+            # on piped/scripted input.
+            hide_input = descriptor.get("secret", False) and sys.stdin.isatty()
+            raw = typer.prompt(
+                prompt_text,
+                default=display_default,
+                show_default=True,
+                type=click_type,
+                hide_input=hide_input,
+            )
+            value = raw if raw != "" else None
+
+        set_nested(answers, path, value)
+
+    config = LoomConfig.model_validate(answers)
+    config.save(config_path)
+    typer.secho(f"Saved {config_path.relative_to(repo_root)}", fg=typer.colors.GREEN)
 
 
 @app.command()
