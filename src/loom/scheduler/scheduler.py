@@ -1,4 +1,4 @@
-"""Scheduler: the async loop behind `loom run`.
+"""Scheduler: the async loop behind `loom work`.
 
 Repeatedly picks up Ready tickets whose dependencies are Done, drives them
 through implement -> review -> (fix -> review)* -> Done/Blocked, honoring

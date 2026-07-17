@@ -21,22 +21,41 @@ below but are not implemented yet.
 
 ## Install
 
+**As an end-user CLI tool**, install Loom globally with [pipx](https://pipx.pypa.io/)
+so it's available on your PATH without touching any project's own virtualenv:
+
+```bash
+pipx install .          # from a checkout of this repo
+# or, once published: pipx install loom
+```
+
+Use `pipx install -e .` instead if you want a global `loom` command that
+tracks a local checkout you're editing.
+
+**For developing Loom itself**, use a local venv instead:
+
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -e ".[dev]"   # Windows
 # or: .venv/bin/pip install -e ".[dev]"  # macOS/Linux
 ```
 
-This installs the `loom` command via the project's console-script entry point.
+Either way this installs the `loom` command via the project's console-script
+entry point.
 
 ## Quick start
 
 ```bash
 cd your-repo            # any existing git repository
-loom init                # scaffolds .ai/ and .worktrees/
+loom init                # scaffolds .loom/ and .worktrees/
 ```
 
-Set an executor in `.ai/config.yaml` (defaults to `mock`, which is only
+If `your-repo` isn't a git repository yet, `loom init` will offer to run
+`git init` for you. It'll also offer to add the folders it creates that
+don't belong in version control (`.worktrees/`, `.loom/state/`,
+`.loom/logs/`) to `.gitignore` — tickets, config, and standards stay tracked.
+
+Set an executor in `.loom/config.yaml` (defaults to `mock`, which is only
 useful for testing Loom itself):
 
 ```yaml
@@ -49,15 +68,15 @@ Then:
 
 ```bash
 loom plan spec.md         # Planner turns a spec into dependency-aware tickets
-loom run                  # Scheduler implements + reviews every ready ticket
+loom work                  # Scheduler implements + reviews every ready ticket
 loom status                # plain-text queue/worktree/review summary
 loom dashboard              # live Textual TUI over the same data
 ```
 
-`loom run` drains the current queue and exits — it does not run as a daemon.
+`loom work` drains the current queue and exits — it does not run as a daemon.
 Re-run it after adding or approving more tickets.
 
-## What `loom run` actually does
+## What `loom work` actually does
 
 For each `Ready` ticket whose dependencies are `Done`:
 
@@ -75,7 +94,7 @@ Concurrency is capped by `autonomous.max_parallel_agents` and
 merged automatically — inspect the resulting branches yourself and merge
 when ready.
 
-## Configuration (`.ai/config.yaml`)
+## Configuration (`.loom/config.yaml`)
 
 ```yaml
 executor:
@@ -92,13 +111,13 @@ autonomous:
   max_dependency_depth: 4
 ```
 
-Optional `.ai/standards.md` is included in every Planner/Worker/Reviewer
+Optional `.loom/standards.md` is included in every Planner/Worker/Reviewer
 prompt if present.
 
 ## Repository layout Loom creates
 
 ```
-.ai/
+.loom/
   config.yaml
   standards.md
   tickets/        # one <id>.md per ticket — frontmatter + Markdown body
@@ -110,7 +129,7 @@ prompt if present.
   ticket-<id>/     # one git worktree per ticket, on branch ticket/<id>-<slug>
 ```
 
-Loom never writes outside `.ai/` and `.worktrees/`.
+Loom never writes outside `.loom/` and `.worktrees/`.
 
 ## Package structure
 
@@ -118,10 +137,10 @@ Loom never writes outside `.ai/` and `.worktrees/`.
 src/loom/
   config.py               # LoomConfig / ExecutorConfig / AutonomousConfig (pydantic)
   init.py                  # `loom init` scaffolding
-  cli.py                   # Typer app: init/new/plan/run/status/dashboard
+  cli.py                   # Typer app: init/new/plan/work/status/dashboard
   tickets/
     model.py                # Ticket, Status
-    store.py                 # TicketStore: CRUD over .ai/tickets/*.md
+    store.py                 # TicketStore: CRUD over .loom/tickets/*.md
   git/
     workspace.py             # GitWorkspace: allow-listed git subprocess calls only
   executors/
@@ -138,11 +157,19 @@ src/loom/
   scheduler/
     scheduler.py               # async loop driving tickets through the pipeline
     events.py                   # EventBus, JSONL log
-    state.py                    # .ai/state/scheduler.json read/write
+    state.py                    # .loom/state/scheduler.json read/write
   dashboard/
     api.py                     # DashboardAPI: read-only facade over store/state/logs
     tui.py                       # Textual app, consumes only DashboardAPI
 ```
+
+## Planned: Codex executor
+
+A `CodexExecutor` implementing the same `Executor` protocol — shelling out
+to OpenAI's `codex` CLI analogously to `ClaudeCodeExecutor`, with its own
+`OPENAI_API_KEY`/`CODEX_HOME` env wiring — is on the roadmap but not yet
+implemented. It needs the same kind of headless-mode/permission-flag
+research spike done for the `claude` CLI before real implementation.
 
 Each layer depends only on the interface below it — agents depend on the
 `Executor` protocol and `GitWorkspace`, never a concrete executor; the
@@ -162,7 +189,7 @@ are the only ones that shell out to a real `git`.
 
 ## Known limitations
 
-- `loom run` is a single drain-the-queue pass, not a daemon.
+- `loom work` is a single drain-the-queue pass, not a daemon.
 - The `openai` executor's implement/fix is a single chat-completion call
   with no local file-editing loop — it's a much weaker worker than a real
   coding-agent CLI.

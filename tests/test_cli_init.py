@@ -13,11 +13,11 @@ def test_init_repo_creates_expected_layout(tmp_git_repo: Path):
     created = init_repo(tmp_git_repo)
     assert created  # something was created
 
-    ai_dir = tmp_git_repo / ".ai"
+    loom_dir = tmp_git_repo / ".loom"
     for subdir in ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]:
-        assert (ai_dir / subdir).is_dir()
-    assert (ai_dir / "config.yaml").exists()
-    assert (ai_dir / "standards.md").exists()
+        assert (loom_dir / subdir).is_dir()
+    assert (loom_dir / "config.yaml").exists()
+    assert (loom_dir / "standards.md").exists()
     assert (tmp_git_repo / ".worktrees").is_dir()
 
 
@@ -34,9 +34,41 @@ def test_init_repo_rejects_non_git_directory(tmp_path: Path):
 
 def test_cli_init_command(tmp_git_repo: Path, monkeypatch):
     monkeypatch.chdir(tmp_git_repo)
-    result = runner.invoke(app, ["init"])
-    assert result.exit_code == 0
-    assert (tmp_git_repo / ".ai" / "config.yaml").exists()
+    result = runner.invoke(app, ["init"], input="n\n")
+    assert result.exit_code == 0, result.output
+    assert (tmp_git_repo / ".loom" / "config.yaml").exists()
+
+
+def test_cli_init_declining_gitignore_prompt_leaves_it_untouched(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    result = runner.invoke(app, ["init"], input="n\n")
+    assert result.exit_code == 0, result.output
+    assert not (tmp_git_repo / ".gitignore").exists()
+
+
+def test_cli_init_accepting_gitignore_prompt_writes_entries(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    result = runner.invoke(app, ["init"], input="y\n")
+    assert result.exit_code == 0, result.output
+    gitignore = (tmp_git_repo / ".gitignore").read_text(encoding="utf-8")
+    assert ".worktrees/" in gitignore
+    assert ".loom/state/" in gitignore
+    assert ".loom/logs/" in gitignore
+
+
+def test_cli_init_prompts_for_git_init_when_not_a_repo(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["init"], input="y\nn\n")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / ".git").exists()
+    assert (tmp_path / ".loom" / "config.yaml").exists()
+
+
+def test_cli_init_declining_git_init_aborts(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["init"], input="n\n")
+    assert result.exit_code == 1
+    assert not (tmp_path / ".loom").exists()
 
 
 def test_cli_status_before_init_fails(tmp_git_repo: Path, monkeypatch):
@@ -45,9 +77,9 @@ def test_cli_status_before_init_fails(tmp_git_repo: Path, monkeypatch):
     assert result.exit_code == 1
 
 
-def test_cli_plan_and_run_with_mock_executor(tmp_git_repo: Path, monkeypatch):
+def test_cli_plan_and_work_with_mock_executor(tmp_git_repo: Path, monkeypatch):
     monkeypatch.chdir(tmp_git_repo)
-    runner.invoke(app, ["init"])
+    runner.invoke(app, ["init"], input="n\n")
 
     spec_file = tmp_git_repo / "spec.md"
     spec_file.write_text("Build a small feature.", encoding="utf-8")
@@ -56,8 +88,8 @@ def test_cli_plan_and_run_with_mock_executor(tmp_git_repo: Path, monkeypatch):
     assert plan_result.exit_code == 0, plan_result.output
     assert "Created 2 ticket(s)" in plan_result.output
 
-    run_result = runner.invoke(app, ["run"])
-    assert run_result.exit_code == 0, run_result.output
+    work_result = runner.invoke(app, ["work"])
+    assert work_result.exit_code == 0, work_result.output
 
     status_result = runner.invoke(app, ["status"])
     assert status_result.exit_code == 0

@@ -1,6 +1,6 @@
-"""`loom init`: scaffold the .ai/ directory layout inside an existing git repo.
+"""`loom init`: scaffold the .loom/ directory layout inside an existing git repo.
 
-Never creates anything outside .ai/ and .worktrees/.
+Never creates anything outside .loom/ and .worktrees/.
 """
 
 from __future__ import annotations
@@ -9,7 +9,9 @@ from pathlib import Path
 
 from loom.config import LoomConfig
 
-AI_SUBDIRS = ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]
+LOOM_SUBDIRS = ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]
+
+DEFAULT_GITIGNORE_ENTRIES = [".worktrees/", ".loom/state/", ".loom/logs/"]
 
 
 class NotAGitRepository(Exception):
@@ -24,9 +26,9 @@ def init_repo(repo_root: Path) -> list[Path]:
         )
 
     created: list[Path] = []
-    ai_dir = repo_root / ".ai"
-    for subdir in AI_SUBDIRS:
-        path = ai_dir / subdir
+    loom_dir = repo_root / ".loom"
+    for subdir in LOOM_SUBDIRS:
+        path = loom_dir / subdir
         if not path.exists():
             path.mkdir(parents=True)
             created.append(path)
@@ -36,12 +38,12 @@ def init_repo(repo_root: Path) -> list[Path]:
         worktrees_dir.mkdir(parents=True)
         created.append(worktrees_dir)
 
-    config_path = ai_dir / "config.yaml"
+    config_path = loom_dir / "config.yaml"
     if not config_path.exists():
         LoomConfig().save(config_path)
         created.append(config_path)
 
-    standards_path = ai_dir / "standards.md"
+    standards_path = loom_dir / "standards.md"
     if not standards_path.exists():
         standards_path.write_text(
             "# Coding Standards\n\n(Add your project's coding standards here.)\n",
@@ -50,3 +52,26 @@ def init_repo(repo_root: Path) -> list[Path]:
         created.append(standards_path)
 
     return created
+
+
+def ensure_gitignore_entries(
+    repo_root: Path, entries: list[str] = DEFAULT_GITIGNORE_ENTRIES
+) -> list[str]:
+    """Append any of `entries` missing from the repo's .gitignore. Idempotent —
+    returns only the entries that were newly added."""
+    gitignore_path = repo_root / ".gitignore"
+    file_has_content = gitignore_path.exists() and gitignore_path.stat().st_size > 0
+    existing_lines = set()
+    if gitignore_path.exists():
+        existing_lines = {line.strip() for line in gitignore_path.read_text(encoding="utf-8").splitlines()}
+
+    missing = [entry for entry in entries if entry not in existing_lines]
+    if not missing:
+        return []
+
+    with gitignore_path.open("a", encoding="utf-8") as fh:
+        if file_has_content:
+            fh.write("\n")
+        fh.write("\n".join(missing) + "\n")
+
+    return missing

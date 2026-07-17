@@ -1,4 +1,4 @@
-"""Reads/writes .ai/state/scheduler.json: the on-disk snapshot that `loom
+"""Reads/writes .loom/state/scheduler.json: the on-disk snapshot that `loom
 status` and the dashboard consume. Git/files remain the source of truth —
 this is a convenience mirror of current queue/agent/worktree state."""
 

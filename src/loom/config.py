@@ -1,4 +1,4 @@
-"""Configuration module: loads and validates .ai/config.yaml."""
+"""Configuration module: loads and validates .loom/config.yaml."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
-DEFAULT_CONFIG_RELPATH = Path(".ai") / "config.yaml"
+DEFAULT_CONFIG_RELPATH = Path(".loom") / "config.yaml"
 
 
 class ExecutorConfig(BaseModel):

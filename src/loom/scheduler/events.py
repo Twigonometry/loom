@@ -1,4 +1,4 @@
-"""EventBus: lightweight pub/sub for scheduler activity, persisted to .ai/logs/."""
+"""EventBus: lightweight pub/sub for scheduler activity, persisted to .loom/logs/."""
 
 from __future__ import annotations
 

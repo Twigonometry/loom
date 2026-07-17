@@ -1,4 +1,4 @@
-"""Loom CLI: init/new/plan/run/status/dashboard."""
+"""Loom CLI: init/new/plan/work/status/dashboard."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from loom.config import LoomConfig
 from loom.dashboard.api import DashboardAPI
 from loom.executors.registry import build_executor
 from loom.git.workspace import GitWorkspace
-from loom.init import NotAGitRepository, init_repo
+from loom.init import DEFAULT_GITIGNORE_ENTRIES, NotAGitRepository, ensure_gitignore_entries, init_repo
 from loom.prompts.engine import PromptEngine
 from loom.scheduler.events import EventBus
 from loom.scheduler.scheduler import Scheduler
@@ -30,14 +30,14 @@ def _repo_root() -> Path:
     return Path.cwd()
 
 
-def _require_ai_dir(repo_root: Path) -> Path:
-    ai_dir = repo_root / ".ai"
-    if not ai_dir.exists():
+def _require_loom_dir(repo_root: Path) -> Path:
+    loom_dir = repo_root / ".loom"
+    if not loom_dir.exists():
         typer.secho(
-            "No .ai/ directory found. Run 'loom init' first.", fg=typer.colors.RED
+            "No .loom/ directory found. Run 'loom init' first.", fg=typer.colors.RED
         )
         raise typer.Exit(code=1)
-    return ai_dir
+    return loom_dir
 
 
 @app.command()
@@ -46,9 +46,14 @@ def init() -> None:
     repo_root = _repo_root()
     try:
         created = init_repo(repo_root)
-    except NotAGitRepository as exc:
-        typer.secho(str(exc), fg=typer.colors.RED)
-        raise typer.Exit(code=1)
+    except NotAGitRepository:
+        if not typer.confirm(
+            f"{repo_root} is not a git repository. Run 'git init' here?"
+        ):
+            typer.secho("Aborted — 'loom init' requires a git repository.", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+        subprocess.run(["git", "init"], cwd=repo_root, check=True)
+        created = init_repo(repo_root)
 
     if not created:
         typer.echo("Loom is already initialized here.")
@@ -57,13 +62,24 @@ def init() -> None:
     for path in created:
         typer.echo(f"  created {path.relative_to(repo_root)}")
 
+    if typer.confirm(
+        "Add .worktrees/, .loom/state/, and .loom/logs/ to .gitignore?"
+    ):
+        added = ensure_gitignore_entries(repo_root, DEFAULT_GITIGNORE_ENTRIES)
+        if added:
+            typer.secho("Updated .gitignore:", fg=typer.colors.GREEN)
+            for entry in added:
+                typer.echo(f"  {entry}")
+        else:
+            typer.echo(".gitignore already covers these paths.")
+
 
 @app.command()
 def new(file: Path = typer.Argument(None, help="Pre-written ticket file to ingest.")) -> None:
     """Create a new ticket."""
     repo_root = _repo_root()
-    ai_dir = _require_ai_dir(repo_root)
-    store = TicketStore(ai_dir / "tickets")
+    loom_dir = _require_loom_dir(repo_root)
+    store = TicketStore(loom_dir / "tickets")
 
     if file is not None:
         ticket = Ticket.from_markdown(file.read_text(encoding="utf-8"))
@@ -96,12 +112,12 @@ def new(file: Path = typer.Argument(None, help="Pre-written ticket file to inges
 def plan(spec_file: Path) -> None:
     """Plan tickets from a specification file."""
     repo_root = _repo_root()
-    ai_dir = _require_ai_dir(repo_root)
+    loom_dir = _require_loom_dir(repo_root)
     config = LoomConfig.load_from_repo(repo_root)
 
-    store = TicketStore(ai_dir / "tickets")
+    store = TicketStore(loom_dir / "tickets")
     executor = build_executor(config.executor)
-    prompt_engine = PromptEngine(standards_path=ai_dir / "standards.md")
+    prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     planner = Planner(executor, prompt_engine, store, repo_root=repo_root)
 
     spec_text = spec_file.read_text(encoding="utf-8")
@@ -114,21 +130,21 @@ def plan(spec_file: Path) -> None:
 
 
 @app.command()
-def run() -> None:
+def work() -> None:
     """Run the scheduler: implement and review all currently-ready tickets."""
     repo_root = _repo_root()
-    ai_dir = _require_ai_dir(repo_root)
+    loom_dir = _require_loom_dir(repo_root)
     config = LoomConfig.load_from_repo(repo_root)
 
-    store = TicketStore(ai_dir / "tickets")
+    store = TicketStore(loom_dir / "tickets")
     git_workspace = GitWorkspace(repo_root)
     executor = build_executor(config.executor)
-    prompt_engine = PromptEngine(standards_path=ai_dir / "standards.md")
+    prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     worker = Worker(executor, prompt_engine, git_workspace)
     reviewer = Reviewer(executor, prompt_engine, git_workspace)
-    event_bus = EventBus(log_path=ai_dir / "logs" / "events.log")
+    event_bus = EventBus(log_path=loom_dir / "logs" / "events.log")
     scheduler = Scheduler(
-        store, worker, reviewer, config, state_dir=ai_dir / "state", event_bus=event_bus
+        store, worker, reviewer, config, state_dir=loom_dir / "state", event_bus=event_bus
     )
 
     def _log(event) -> None:
@@ -143,7 +159,7 @@ def run() -> None:
 def status() -> None:
     """Show ticket queue, active worktrees, and recent activity."""
     repo_root = _repo_root()
-    _require_ai_dir(repo_root)
+    _require_loom_dir(repo_root)
     api = DashboardAPI(repo_root)
 
     grouped = api.tickets_by_status()
@@ -172,7 +188,7 @@ def dashboard() -> None:
     from loom.dashboard.tui import run_dashboard
 
     repo_root = _repo_root()
-    _require_ai_dir(repo_root)
+    _require_loom_dir(repo_root)
     run_dashboard(repo_root)
 
 

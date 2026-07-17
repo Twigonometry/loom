@@ -16,14 +16,14 @@ from loom.tickets.store import TicketStore
 
 
 def build_scheduler(tmp_git_repo: Path, executor, config: LoomConfig | None = None):
-    store = TicketStore(tmp_git_repo / ".ai" / "tickets")
+    store = TicketStore(tmp_git_repo / ".loom" / "tickets")
     ws = GitWorkspace(tmp_git_repo)
     prompt_engine = PromptEngine()
     worker = Worker(executor, prompt_engine, ws)
     reviewer = Reviewer(executor, prompt_engine, ws)
     config = config or LoomConfig()
-    event_bus = EventBus(log_path=tmp_git_repo / ".ai" / "logs" / "events.log")
-    state_dir = tmp_git_repo / ".ai" / "state"
+    event_bus = EventBus(log_path=tmp_git_repo / ".loom" / "logs" / "events.log")
+    state_dir = tmp_git_repo / ".loom" / "state"
     scheduler = Scheduler(store, worker, reviewer, config, state_dir, event_bus)
     return scheduler, store, state_dir, event_bus
 

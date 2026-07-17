@@ -15,11 +15,11 @@ from loom.tickets.store import TicketStore
 class DashboardAPI:
     def __init__(self, repo_root: Path):
         self.repo_root = repo_root
-        self.ai_dir = repo_root / ".ai"
-        self.ticket_store = TicketStore(self.ai_dir / "tickets")
-        self.state_dir = self.ai_dir / "state"
-        self.events_log = self.ai_dir / "logs" / "events.log"
-        self.suggestions_dir = self.ai_dir / "suggestions"
+        self.loom_dir = repo_root / ".loom"
+        self.ticket_store = TicketStore(self.loom_dir / "tickets")
+        self.state_dir = self.loom_dir / "state"
+        self.events_log = self.loom_dir / "logs" / "events.log"
+        self.suggestions_dir = self.loom_dir / "suggestions"
 
     def tickets(self) -> list[Ticket]:
         return self.ticket_store.list()

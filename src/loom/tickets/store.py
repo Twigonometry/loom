@@ -1,4 +1,4 @@
-"""TicketStore: CRUD over .ai/tickets/*.md files. Git is the persistence layer."""
+"""TicketStore: CRUD over .loom/tickets/*.md files. Git is the persistence layer."""
 
 from __future__ import annotations
 
