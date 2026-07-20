@@ -18,6 +18,7 @@ def test_init_repo_creates_expected_layout(tmp_git_repo: Path):
         assert (loom_dir / subdir).is_dir()
     assert (loom_dir / "config.yaml").exists()
     assert (loom_dir / "standards.md").exists()
+    assert (loom_dir / "permissions.yaml").exists()
     assert (tmp_git_repo / ".worktrees").is_dir()
 
 

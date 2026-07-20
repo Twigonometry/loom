@@ -164,7 +164,9 @@ def plan(spec_file: Path) -> None:
     config = LoomConfig.load_from_repo(repo_root)
 
     store = TicketStore(loom_dir / "tickets")
-    executor = build_executor(config.executor)
+    executor = build_executor(
+        config.executor, autonomous=config.autonomous, permissions_path=loom_dir / "permissions.yaml"
+    )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     planner = Planner(executor, prompt_engine, store, repo_root=repo_root)
 
@@ -186,7 +188,9 @@ def work() -> None:
 
     store = TicketStore(loom_dir / "tickets")
     git_workspace = GitWorkspace(repo_root)
-    executor = build_executor(config.executor)
+    executor = build_executor(
+        config.executor, autonomous=config.autonomous, permissions_path=loom_dir / "permissions.yaml"
+    )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     worker = Worker(executor, prompt_engine, git_workspace)
     reviewer = Reviewer(executor, prompt_engine, git_workspace)

@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from loom.config import LoomConfig
+from loom.permissions import default_permissions_yaml
 
 LOOM_SUBDIRS = ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]
 
@@ -50,6 +51,11 @@ def init_repo(repo_root: Path) -> list[Path]:
             encoding="utf-8",
         )
         created.append(standards_path)
+
+    permissions_path = loom_dir / "permissions.yaml"
+    if not permissions_path.exists():
+        permissions_path.write_text(default_permissions_yaml(), encoding="utf-8")
+        created.append(permissions_path)
 
     return created
 

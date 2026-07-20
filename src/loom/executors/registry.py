@@ -6,7 +6,9 @@ never import a concrete executor class directly.
 
 from __future__ import annotations
 
-from loom.config import ExecutorConfig
+from pathlib import Path
+
+from loom.config import AutonomousConfig, ExecutorConfig
 from loom.executors.base import Executor
 from loom.executors.claude_code import ClaudeCodeExecutor
 from loom.executors.mock import MockExecutor
@@ -15,21 +17,30 @@ from loom.executors.ollama import OllamaExecutor
 from loom.executors.openai_compatible import OpenAIExecutor
 from loom.executors.vllm import DEFAULT_ENDPOINT as VLLM_DEFAULT_ENDPOINT
 from loom.executors.vllm import VLLMExecutor
+from loom.permissions import load_permissions
 
 
 class UnknownExecutorProvider(Exception):
     pass
 
 
-def build_executor(config: ExecutorConfig) -> Executor:
+def build_executor(
+    config: ExecutorConfig,
+    autonomous: AutonomousConfig | None = None,
+    permissions_path: Path | None = None,
+) -> Executor:
     if config.provider == "mock":
         return MockExecutor()
     if config.provider == "claude-code":
+        is_autonomous = bool(autonomous and autonomous.enabled)
+        permissions = load_permissions(permissions_path) if is_autonomous and permissions_path else None
         return ClaudeCodeExecutor(
             model=config.model,
             anthropic_base_url=config.endpoint,
             anthropic_auth_token=config.auth_token,
             anthropic_api_key=config.api_key,
+            autonomous=is_autonomous,
+            permissions=permissions,
         )
     if config.provider == "openai":
         if not config.endpoint or not config.model:

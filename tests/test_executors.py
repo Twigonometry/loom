@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -94,6 +95,76 @@ async def test_claude_code_executor_omits_anthropic_env_vars_when_unset(tmp_path
     assert "ANTHROPIC_BASE_URL" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
     assert "ANTHROPIC_API_KEY" not in env
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_autonomous_writes_settings_and_passes_flag(tmp_path: Path):
+    executor = ClaudeCodeExecutor(autonomous=True)
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProcess(b"done")),
+    ) as create_exec:
+        await executor.implement(ctx)
+
+    args = create_exec.call_args.args
+    assert "--permission-mode" in args
+    assert args[args.index("--permission-mode") + 1] == "acceptEdits"
+
+    settings_path = tmp_path / ".claude" / "settings.json"
+    assert settings_path.exists()
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert settings["permissions"]["defaultMode"] == "acceptEdits"
+    assert any(p.startswith("Edit(") for p in settings["permissions"]["allow"])
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_non_autonomous_skips_settings_and_flag(tmp_path: Path):
+    executor = ClaudeCodeExecutor(autonomous=False)
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProcess(b"done")),
+    ) as create_exec:
+        await executor.implement(ctx)
+
+    args = create_exec.call_args.args
+    assert "--permission-mode" not in args
+    assert not (tmp_path / ".claude" / "settings.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_fix_also_applies_autonomous_settings(tmp_path: Path):
+    executor = ClaudeCodeExecutor(autonomous=True)
+    ctx = ExecutorContext(ticket_id=1, prompt="fix the thing", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProcess(b"done")),
+    ) as create_exec:
+        await executor.fix(ctx)
+
+    assert "--permission-mode" in create_exec.call_args.args
+    assert (tmp_path / ".claude" / "settings.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_plan_ignores_autonomous_settings(tmp_path: Path):
+    # plan() runs at the repo root, not a ticket worktree — must never write
+    # a .claude/settings.json there or alter its permission mode.
+    executor = ClaudeCodeExecutor(autonomous=True)
+    ctx = ExecutorContext(ticket_id=0, prompt="```yaml\ntickets: []\n```", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProcess(b"```yaml\ntickets: []\n```")),
+    ) as create_exec:
+        await executor.plan(ctx)
+
+    assert "--permission-mode" not in create_exec.call_args.args
+    assert not (tmp_path / ".claude" / "settings.json").exists()
 
 
 @pytest.mark.asyncio
@@ -216,6 +287,32 @@ def test_registry_wires_anthropic_env_fields_for_claude_code():
     assert executor.anthropic_base_url == "http://localhost:11434"
     assert executor.anthropic_auth_token == "local-token"
     assert executor.anthropic_api_key == "local-key"
+
+
+def test_registry_claude_code_defaults_to_non_autonomous():
+    executor = build_executor(ExecutorConfig(provider="claude-code", model="opus"))
+    assert executor.autonomous is False
+
+
+def test_registry_wires_autonomous_and_permissions_for_claude_code(tmp_path: Path):
+    from loom.config import AutonomousConfig
+    from loom.permissions import DEFAULT_PERMISSIONS
+
+    permissions_path = tmp_path / "permissions.yaml"  # doesn't exist -> falls back to default
+    executor = build_executor(
+        ExecutorConfig(provider="claude-code", model="opus"),
+        autonomous=AutonomousConfig(enabled=True),
+        permissions_path=permissions_path,
+    )
+    assert executor.autonomous is True
+    assert executor.permissions == DEFAULT_PERMISSIONS
+
+
+def test_registry_ignores_autonomous_flag_for_non_claude_providers():
+    from loom.config import AutonomousConfig
+
+    executor = build_executor(ExecutorConfig(provider="mock"), autonomous=AutonomousConfig(enabled=True))
+    assert isinstance(executor, MockExecutor)
 
 
 def test_registry_rejects_unknown_provider():

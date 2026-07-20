@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+from pathlib import Path
 
 from loom.executors.base import ExecutorContext, ImplementResult, PlanResult, ReviewResult
 from loom.executors.parsing import extract_yaml_block
+from loom.permissions import DEFAULT_PERMISSIONS, to_claude_settings
 
 
 class ClaudeCodeExecutor:
@@ -17,6 +20,8 @@ class ClaudeCodeExecutor:
         anthropic_base_url: str | None = None,
         anthropic_auth_token: str | None = None,
         anthropic_api_key: str | None = None,
+        autonomous: bool = False,
+        permissions: dict | None = None,
     ):
         self.model = model
         self.binary = binary
@@ -25,6 +30,12 @@ class ClaudeCodeExecutor:
         self.anthropic_base_url = anthropic_base_url
         self.anthropic_auth_token = anthropic_auth_token
         self.anthropic_api_key = anthropic_api_key
+        # Autonomous mode: scoped auto-accept via a translated
+        # .claude/settings.json, not a blanket permission bypass. Only
+        # applies to implement/fix — the verbs that actually edit files or
+        # run bash — not plan/review.
+        self.autonomous = autonomous
+        self.permissions = permissions or DEFAULT_PERMISSIONS
 
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -36,10 +47,20 @@ class ClaudeCodeExecutor:
             env["ANTHROPIC_API_KEY"] = self.anthropic_api_key
         return env
 
-    async def _run(self, prompt: str, cwd) -> tuple[str, int]:
+    def _write_permission_settings(self, cwd: Path) -> None:
+        settings_dir = cwd / ".claude"
+        settings_dir.mkdir(parents=True, exist_ok=True)
+        settings = to_claude_settings(self.permissions)
+        (settings_dir / "settings.json").write_text(
+            json.dumps(settings, indent=2), encoding="utf-8"
+        )
+
+    async def _run(self, prompt: str, cwd, extra_args: list[str] | None = None) -> tuple[str, int]:
         args = [self.binary, "-p", prompt]
         if self.model:
             args += ["--model", self.model]
+        if extra_args:
+            args += extra_args
         proc = await asyncio.create_subprocess_exec(
             *args,
             cwd=cwd,
@@ -50,6 +71,13 @@ class ClaudeCodeExecutor:
         stdout, _stderr = await proc.communicate()
         return stdout.decode("utf-8", errors="replace"), proc.returncode
 
+    async def _run_editing(self, prompt: str, cwd) -> tuple[str, int]:
+        extra_args = None
+        if self.autonomous:
+            self._write_permission_settings(cwd)
+            extra_args = ["--permission-mode", "acceptEdits"]
+        return await self._run(prompt, cwd, extra_args=extra_args)
+
     async def plan(self, ctx: ExecutorContext) -> PlanResult:
         output, _ = await self._run(ctx.prompt, ctx.worktree)
         parsed = extract_yaml_block(output)
@@ -57,7 +85,7 @@ class ClaudeCodeExecutor:
         return PlanResult(tickets=tickets, raw_output=output)
 
     async def implement(self, ctx: ExecutorContext) -> ImplementResult:
-        output, returncode = await self._run(ctx.prompt, ctx.worktree)
+        output, returncode = await self._run_editing(ctx.prompt, ctx.worktree)
         return ImplementResult(raw_output=output, success=returncode == 0)
 
     async def review(self, ctx: ExecutorContext) -> ReviewResult:

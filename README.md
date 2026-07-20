@@ -14,9 +14,11 @@ Loom was built using spec-driven development with Claude. See the original spec 
 ## Status
 
 This is a working MVP, not the full spec. Conservative-mode planning,
-implementation, and review are fully implemented end-to-end. Autonomous
-ticket generation, additional reviewer agent types (security/performance/docs),
-and pluggable sandboxing are designed as extension points in the interfaces
+implementation, and review are fully implemented end-to-end, as is scoped
+permission auto-accept for autonomous mode (see [Autonomous mode](#autonomous-mode)
+below). Autonomous *ticket generation*, additional reviewer agent types
+(security/performance/docs), interactive permission-prompt rendering, and
+pluggable sandboxing are designed as extension points in the interfaces
 below but are not implemented yet.
 
 ## Install
@@ -106,7 +108,8 @@ executor:
   api_key: null
   auth_token: null        # claude-code only: ANTHROPIC_AUTH_TOKEN, distinct from api_key
 autonomous:
-  enabled: false           # ticket auto-generation is not implemented yet
+  enabled: false           # scopes claude-code's permission mode — see Autonomous mode below.
+                            # ticket auto-generation itself is not implemented yet
   max_generated_tickets: 20
   max_active_worktrees: 4
   max_parallel_agents: 4
@@ -158,12 +161,42 @@ fenced SEARCH/REPLACE (or CREATE, for new files) blocks and applies them
 itself — see `executors/file_edit.py`. This is noticeably less reliable
 than a real coding-agent CLI; expect more `Blocked` tickets on complex changes.
 
+## Autonomous mode
+
+Setting `autonomous.enabled: true` only affects the `claude-code` executor
+today. When enabled, before each `implement`/`fix` call Loom writes a
+translated `.claude/settings.json` into the ticket's worktree and runs
+`claude` with `--permission-mode acceptEdits`, so it can proceed without
+stopping for a prompt on the specific edits/commands you've allow-listed —
+not a blanket permission bypass. `plan`/`review` are unaffected (they don't
+edit files).
+
+The allow/deny lists live in `.loom/permissions.yaml` (created by `loom init`,
+editable any time) in a simplified shape Loom translates into Claude's own
+`Edit(...)`/`Bash(...)`/`WebFetch(...)` pattern syntax:
+
+```yaml
+allow:
+  edit: ['**/*.py', '**/*.js', ...]      # file globs Claude may edit without asking
+  bash: ['git status', 'npm test', ...]   # commands Claude may run without asking
+deny:
+  bash: ['rm -rf *', 'git push *', ...]    # always blocked, even in autonomous mode
+  web_fetch: ['domain:*']                   # blocked by default
+```
+
+Everything not explicitly allowed still falls back to Claude Code's normal
+`acceptEdits` behavior (i.e. edits are accepted, but anything matching a
+`deny` pattern is blocked outright). Ticket *auto-generation* — agents
+creating new tickets from discovered work — is a separate, unimplemented
+piece of autonomous mode; enabling it here does not turn that on.
+
 ## Repository layout Loom creates
 
 ```
 .loom/
   config.yaml
   standards.md
+  permissions.yaml  # autonomous-mode allow/deny lists (see Autonomous mode above)
   tickets/        # one <id>.md per ticket — frontmatter + Markdown body
   suggestions/     # reserved for conservative-mode ticket suggestions
   reviews/         # reserved for persisted review records
@@ -182,6 +215,7 @@ src/loom/
   config.py               # LoomConfig / ExecutorConfig / AutonomousConfig (pydantic)
   config_template.py       # loads config_template.yml for `loom configure`
   config_template.yml       # field descriptors the configure wizard walks
+  permissions.py             # .loom/permissions.yaml <-> .claude/settings.json translation
   init.py                  # `loom init` scaffolding
   cli.py                   # Typer app: init/new/plan/work/status/dashboard/configure
   tickets/
@@ -245,6 +279,8 @@ calls are mocked at the `httpx`/`asyncio.create_subprocess_exec` boundary.
   noticeably less reliable than a real coding-agent CLI, and it'll raise
   (not silently skip) if the model's output doesn't parse or a SEARCH block
   doesn't match exactly once.
-- Autonomous mode, extra reviewer agent types, permission auto-accept
-  scoping, and pluggable sandboxing are not implemented yet (config
-  validates the fields; behavior is a documented gap).
+- Autonomous *ticket generation*, extra reviewer agent types, interactive
+  permission-prompt rendering (for non-autonomous human-in-the-loop use),
+  and pluggable sandboxing are not implemented yet (config validates the
+  fields; behavior is a documented gap). Scoped permission auto-accept for
+  autonomous mode *is* implemented — see Autonomous mode above.
