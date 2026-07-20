@@ -8,16 +8,20 @@ concurrency limits, and mirrors state to disk after every transition.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 
 from loom.agents.reviewer import Reviewer
 from loom.agents.worker import Worker
 from loom.config import LoomConfig
 from loom.git.workspace import WorktreeInfo
+from loom.scheduler import mailbox
 from loom.scheduler.events import EventBus
 from loom.scheduler.state import write_state
 from loom.tickets.model import Status, Ticket
 from loom.tickets.store import TicketStore
+
+INPUT_WATCH_POLL_SECONDS = 0.3
 
 
 class Scheduler:
@@ -62,7 +66,7 @@ class Scheduler:
             self.ticket_store.save(ticket)
             self.event_bus.emit("ticket.coding", ticket_id=ticket.id)
 
-            worktree_info = await self.worker.implement(ticket)
+            worktree_info = await self._with_input_watch(ticket, self.worker.implement(ticket))
             self._worktrees[ticket.id] = worktree_info
             self._write_state()
 
@@ -94,11 +98,45 @@ class Scheduler:
                 self.event_bus.emit(
                     "ticket.changes_requested", ticket_id=ticket.id, comments=result.comments
                 )
-                await self.worker.fix(ticket, worktree_info, result.comments)
+                await self._with_input_watch(
+                    ticket, self.worker.fix(ticket, worktree_info, result.comments)
+                )
                 ticket.status = Status.CODING
                 self.ticket_store.save(ticket)
 
             self._write_state()
+
+    async def _with_input_watch(self, ticket: Ticket, coro):
+        """Runs `coro` (a Worker.implement/fix call) while separately
+        polling the interactive-session mailbox to reflect AWAITING_INPUT
+        status — entirely decoupled from Executor/Worker, which never see
+        TicketStore or EventBus, by watching the same on-disk mailbox
+        InteractiveSession itself reads/writes."""
+        watcher = asyncio.create_task(self._watch_for_awaiting_input(ticket))
+        try:
+            return await coro
+        finally:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+
+    async def _watch_for_awaiting_input(self, ticket: Ticket) -> None:
+        awaiting = False
+        while True:
+            prompt = mailbox.read_prompt(self.state_dir, ticket.id)
+            if prompt and not awaiting:
+                awaiting = True
+                ticket.status = Status.AWAITING_INPUT
+                self.ticket_store.save(ticket)
+                self.event_bus.emit(
+                    "ticket.awaiting_input", ticket_id=ticket.id, text=prompt.get("text")
+                )
+            elif not prompt and awaiting:
+                awaiting = False
+                ticket.status = Status.CODING
+                self.ticket_store.save(ticket)
+                self.event_bus.emit("ticket.input_received", ticket_id=ticket.id)
+            await asyncio.sleep(INPUT_WATCH_POLL_SECONDS)
 
     def _write_state(self) -> None:
         tickets = self.ticket_store.list()

@@ -294,6 +294,73 @@ def test_registry_claude_code_defaults_to_non_autonomous():
     assert executor.autonomous is False
 
 
+def test_registry_claude_code_defaults_to_non_interactive_without_state_dir():
+    executor = build_executor(ExecutorConfig(provider="claude-code", model="opus"))
+    assert executor.interactive is False
+    assert executor.state_dir is None
+
+
+def test_registry_claude_code_enables_interactive_when_state_dir_given(tmp_path: Path):
+    executor = build_executor(
+        ExecutorConfig(provider="claude-code", model="opus"),
+        state_dir=tmp_path / "state",
+        prompt_patterns_path=tmp_path / "prompt_patterns.yaml",
+    )
+    assert executor.interactive is True
+    assert executor.state_dir == tmp_path / "state"
+    assert executor.prompt_patterns_path == tmp_path / "prompt_patterns.yaml"
+
+
+class _FakePtyForClaudeCode:
+    """Local, minimal fake — deliberately not shared with
+    test_interactive_session.py's FakePty, keeping this file self-contained."""
+
+    def __init__(self, chunks: list[str], exit_code: int = 0):
+        self._chunks = list(chunks)
+        self._final_exit_code = exit_code
+        self.exit_code = None
+        self.written: list[str] = []
+
+    def read(self, size: int = 4096) -> str:
+        return self._chunks.pop(0) if self._chunks else ""
+
+    def write(self, data: str) -> None:
+        self.written.append(data)
+
+    def is_alive(self) -> bool:
+        if self._chunks:
+            return True
+        self.exit_code = self._final_exit_code
+        return False
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_interactive_routes_through_pty_session(tmp_path: Path):
+    fake_pty = _FakePtyForClaudeCode(chunks=["implemented, no prompts\n"], exit_code=0)
+    executor = ClaudeCodeExecutor(interactive=True, state_dir=tmp_path / "state")
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch("loom.executors.pty_session.PtySession", return_value=fake_pty) as ctor:
+        result = await executor.implement(ctx)
+
+    assert ctor.called
+    assert result.success is True
+    assert result.raw_output == "implemented, no prompts\n"
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_non_interactive_never_touches_pty_session(tmp_path: Path):
+    executor = ClaudeCodeExecutor(interactive=False)
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec", new=AsyncMock(return_value=_FakeProcess(b"done"))
+    ), patch("loom.executors.pty_session.PtySession") as ctor:
+        await executor.implement(ctx)
+
+    ctor.assert_not_called()
+
+
 def test_registry_wires_autonomous_and_permissions_for_claude_code(tmp_path: Path):
     from loom.config import AutonomousConfig
     from loom.permissions import DEFAULT_PERMISSIONS

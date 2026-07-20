@@ -1,12 +1,16 @@
-"""DashboardAPI: the one read-only surface both `loom status` and the
-Textual TUI are allowed to use. No orchestration logic lives here or in
-either UI, so a future web frontend can reuse this same surface."""
+"""DashboardAPI: the one surface both `loom status` and the Textual TUI are
+allowed to use. Almost entirely read-only, with one narrow exception:
+submit_answer() writes a mailbox file for a running InteractiveSession to
+pick up — still no orchestration logic here or in either UI, just a file
+write the polling session already watches for. A future web frontend can
+reuse this same surface."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+from loom.scheduler import mailbox
 from loom.scheduler.state import read_state
 from loom.tickets.model import Status, Ticket
 from loom.tickets.store import TicketStore
@@ -43,3 +47,9 @@ class DashboardAPI:
         if not self.suggestions_dir.exists():
             return []
         return sorted(self.suggestions_dir.glob("*.md"))
+
+    def pending_prompt(self, ticket_id: int) -> dict | None:
+        return mailbox.read_prompt(self.state_dir, ticket_id)
+
+    def submit_answer(self, ticket_id: int, response: str) -> None:
+        mailbox.write_answer(self.state_dir, ticket_id, response)

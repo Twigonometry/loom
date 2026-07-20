@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from loom.config import LoomConfig
+from loom.executors.interactive_session import default_prompt_patterns_yaml
 from loom.permissions import default_permissions_yaml
 
 LOOM_SUBDIRS = ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]
@@ -56,6 +57,11 @@ def init_repo(repo_root: Path) -> list[Path]:
     if not permissions_path.exists():
         permissions_path.write_text(default_permissions_yaml(), encoding="utf-8")
         created.append(permissions_path)
+
+    prompt_patterns_path = loom_dir / "prompt_patterns.yaml"
+    if not prompt_patterns_path.exists():
+        prompt_patterns_path.write_text(default_prompt_patterns_yaml(), encoding="utf-8")
+        created.append(prompt_patterns_path)
 
     return created
 

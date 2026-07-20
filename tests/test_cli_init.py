@@ -19,6 +19,7 @@ def test_init_repo_creates_expected_layout(tmp_git_repo: Path):
     assert (loom_dir / "config.yaml").exists()
     assert (loom_dir / "standards.md").exists()
     assert (loom_dir / "permissions.yaml").exists()
+    assert (loom_dir / "prompt_patterns.yaml").exists()
     assert (tmp_git_repo / ".worktrees").is_dir()
 
 
@@ -95,3 +96,33 @@ def test_cli_plan_and_work_with_mock_executor(tmp_git_repo: Path, monkeypatch):
     status_result = runner.invoke(app, ["status"])
     assert status_result.exit_code == 0
     assert "Done" in status_result.output
+
+
+def test_cli_answer_no_pending_prompt_fails(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+
+    result = runner.invoke(app, ["answer", "1", "yes"])
+    assert result.exit_code == 1
+    assert "no pending prompt" in result.output.lower()
+
+
+def test_cli_answer_writes_mailbox_and_status_shows_prompt(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+
+    from loom.scheduler import mailbox
+    from loom.tickets.model import Status, Ticket
+    from loom.tickets.store import TicketStore
+
+    store = TicketStore(tmp_git_repo / ".loom" / "tickets")
+    store.save(Ticket(id=1, title="Waiting ticket", status=Status.AWAITING_INPUT))
+    mailbox.write_prompt(tmp_git_repo / ".loom" / "state", 1, "Allow this edit?")
+
+    status_result = runner.invoke(app, ["status"])
+    assert "Awaiting input" in status_result.output
+    assert "Allow this edit?" in status_result.output
+
+    answer_result = runner.invoke(app, ["answer", "1", "yes"])
+    assert answer_result.exit_code == 0, answer_result.output
+    assert mailbox.read_answer(tmp_git_repo / ".loom" / "state", 1) == "yes"

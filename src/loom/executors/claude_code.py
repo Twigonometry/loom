@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from loom.executors.base import ExecutorContext, ImplementResult, PlanResult, ReviewResult
+from loom.executors.interactive_session import InteractiveSession, PromptDetector, load_prompt_patterns
 from loom.executors.parsing import extract_yaml_block
 from loom.permissions import DEFAULT_PERMISSIONS, to_claude_settings
 
@@ -22,6 +23,9 @@ class ClaudeCodeExecutor:
         anthropic_api_key: str | None = None,
         autonomous: bool = False,
         permissions: dict | None = None,
+        interactive: bool = False,
+        state_dir: Path | None = None,
+        prompt_patterns_path: Path | None = None,
     ):
         self.model = model
         self.binary = binary
@@ -36,6 +40,14 @@ class ClaudeCodeExecutor:
         # run bash — not plan/review.
         self.autonomous = autonomous
         self.permissions = permissions or DEFAULT_PERMISSIONS
+        # Interactive mode: run implement/fix through a real PTY so a
+        # permission prompt `-p` mode would otherwise block forever on (no
+        # TTY to answer) can be detected and answered — see
+        # interactive_session.py. Requires state_dir (the mailbox location)
+        # to actually take effect.
+        self.interactive = interactive
+        self.state_dir = state_dir
+        self.prompt_patterns_path = prompt_patterns_path
 
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -55,14 +67,17 @@ class ClaudeCodeExecutor:
             json.dumps(settings, indent=2), encoding="utf-8"
         )
 
-    async def _run(self, prompt: str, cwd, extra_args: list[str] | None = None) -> tuple[str, int]:
+    def _argv(self, prompt: str, extra_args: list[str] | None) -> list[str]:
         args = [self.binary, "-p", prompt]
         if self.model:
             args += ["--model", self.model]
         if extra_args:
             args += extra_args
+        return args
+
+    async def _run(self, prompt: str, cwd, extra_args: list[str] | None = None) -> tuple[str, int]:
         proc = await asyncio.create_subprocess_exec(
-            *args,
+            *self._argv(prompt, extra_args),
             cwd=cwd,
             env=self._env(),
             stdout=asyncio.subprocess.PIPE,
@@ -71,12 +86,34 @@ class ClaudeCodeExecutor:
         stdout, _stderr = await proc.communicate()
         return stdout.decode("utf-8", errors="replace"), proc.returncode
 
-    async def _run_editing(self, prompt: str, cwd) -> tuple[str, int]:
+    async def _run_interactive(
+        self, ctx: ExecutorContext, extra_args: list[str] | None
+    ) -> tuple[str, int]:
+        # Lazy import: constructing a real PtySession requires pywinpty/
+        # ptyprocess, which non-interactive usage (the default) shouldn't
+        # need installed/working to simply import this module.
+        from loom.executors.pty_session import PtySession
+
+        pty = PtySession(self._argv(ctx.prompt, extra_args), cwd=ctx.worktree, env=self._env())
+        detector = PromptDetector(patterns=load_prompt_patterns(self.prompt_patterns_path))
+        session = InteractiveSession(
+            pty,
+            ticket_id=ctx.ticket_id,
+            state_dir=self.state_dir,
+            detector=detector,
+            permissions=self.permissions if self.autonomous else None,
+        )
+        return await session.run()
+
+    async def _run_editing(self, ctx: ExecutorContext) -> tuple[str, int]:
         extra_args = None
         if self.autonomous:
-            self._write_permission_settings(cwd)
+            self._write_permission_settings(ctx.worktree)
             extra_args = ["--permission-mode", "acceptEdits"]
-        return await self._run(prompt, cwd, extra_args=extra_args)
+
+        if self.interactive and self.state_dir is not None:
+            return await self._run_interactive(ctx, extra_args)
+        return await self._run(ctx.prompt, ctx.worktree, extra_args=extra_args)
 
     async def plan(self, ctx: ExecutorContext) -> PlanResult:
         output, _ = await self._run(ctx.prompt, ctx.worktree)
@@ -85,7 +122,7 @@ class ClaudeCodeExecutor:
         return PlanResult(tickets=tickets, raw_output=output)
 
     async def implement(self, ctx: ExecutorContext) -> ImplementResult:
-        output, returncode = await self._run_editing(ctx.prompt, ctx.worktree)
+        output, returncode = await self._run_editing(ctx)
         return ImplementResult(raw_output=output, success=returncode == 0)
 
     async def review(self, ctx: ExecutorContext) -> ReviewResult:

@@ -52,3 +52,25 @@ def test_pending_suggestions_lists_markdown_files(tmp_path: Path):
 
     api = DashboardAPI(tmp_path)
     assert [p.name for p in api.pending_suggestions()] == ["1.md"]
+
+
+def test_pending_prompt_none_when_no_prompt_written(tmp_path: Path):
+    api = DashboardAPI(tmp_path)
+    assert api.pending_prompt(1) is None
+
+
+def test_pending_prompt_reads_mailbox(tmp_path: Path):
+    api = DashboardAPI(tmp_path)
+    from loom.scheduler import mailbox
+    mailbox.write_prompt(api.state_dir, 1, "Allow edit?")
+
+    prompt = api.pending_prompt(1)
+    assert prompt["text"] == "Allow edit?"
+
+
+def test_submit_answer_writes_mailbox(tmp_path: Path):
+    api = DashboardAPI(tmp_path)
+    from loom.scheduler import mailbox
+
+    api.submit_answer(1, "yes")
+    assert mailbox.read_answer(api.state_dir, 1) == "yes"

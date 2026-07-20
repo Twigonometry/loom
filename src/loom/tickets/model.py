@@ -16,6 +16,7 @@ class Status(str, Enum):
     BACKLOG = "Backlog"
     READY = "Ready"
     CODING = "Coding"
+    AWAITING_INPUT = "AwaitingInput"
     REVIEW = "Review"
     CHANGES_REQUESTED = "ChangesRequested"
     DONE = "Done"

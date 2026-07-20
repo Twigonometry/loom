@@ -28,11 +28,15 @@ def build_executor(
     config: ExecutorConfig,
     autonomous: AutonomousConfig | None = None,
     permissions_path: Path | None = None,
+    state_dir: Path | None = None,
+    prompt_patterns_path: Path | None = None,
 ) -> Executor:
     if config.provider == "mock":
         return MockExecutor()
     if config.provider == "claude-code":
         is_autonomous = bool(autonomous and autonomous.enabled)
+        # Only autonomous mode auto-resolves prompts against the allow-list;
+        # conservative mode always asks a human, even for allow-listed things.
         permissions = load_permissions(permissions_path) if is_autonomous and permissions_path else None
         return ClaudeCodeExecutor(
             model=config.model,
@@ -41,6 +45,9 @@ def build_executor(
             anthropic_api_key=config.api_key,
             autonomous=is_autonomous,
             permissions=permissions,
+            interactive=state_dir is not None,
+            state_dir=state_dir,
+            prompt_patterns_path=prompt_patterns_path,
         )
     if config.provider == "openai":
         if not config.endpoint or not config.model:

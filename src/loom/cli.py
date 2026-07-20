@@ -165,7 +165,11 @@ def plan(spec_file: Path) -> None:
 
     store = TicketStore(loom_dir / "tickets")
     executor = build_executor(
-        config.executor, autonomous=config.autonomous, permissions_path=loom_dir / "permissions.yaml"
+        config.executor,
+        autonomous=config.autonomous,
+        permissions_path=loom_dir / "permissions.yaml",
+        state_dir=loom_dir / "state",
+        prompt_patterns_path=loom_dir / "prompt_patterns.yaml",
     )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     planner = Planner(executor, prompt_engine, store, repo_root=repo_root)
@@ -189,7 +193,11 @@ def work() -> None:
     store = TicketStore(loom_dir / "tickets")
     git_workspace = GitWorkspace(repo_root)
     executor = build_executor(
-        config.executor, autonomous=config.autonomous, permissions_path=loom_dir / "permissions.yaml"
+        config.executor,
+        autonomous=config.autonomous,
+        permissions_path=loom_dir / "permissions.yaml",
+        state_dir=loom_dir / "state",
+        prompt_patterns_path=loom_dir / "prompt_patterns.yaml",
     )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     worker = Worker(executor, prompt_engine, git_workspace)
@@ -221,6 +229,15 @@ def status() -> None:
         if tickets:
             typer.echo(f"  {s.value}: " + ", ".join(f"#{t.id} {t.title}" for t in tickets))
 
+    awaiting = grouped[Status.AWAITING_INPUT]
+    if awaiting:
+        typer.secho("\nAwaiting input:", fg=typer.colors.YELLOW, bold=True)
+        for ticket in awaiting:
+            prompt = api.pending_prompt(ticket.id)
+            text = prompt["text"].strip() if prompt else "(no prompt text captured)"
+            typer.echo(f"  #{ticket.id} {ticket.title}: {text}")
+            typer.echo(f"    -> loom answer {ticket.id} <response>")
+
     state = api.state_snapshot()
     worktrees = state.get("active_worktrees", {})
     typer.secho(f"\nActive worktrees: {len(worktrees)}", fg=typer.colors.CYAN)
@@ -242,6 +259,26 @@ def dashboard() -> None:
     repo_root = _repo_root()
     _require_loom_dir(repo_root)
     run_dashboard(repo_root)
+
+
+@app.command()
+def answer(ticket_id: int, response: str) -> None:
+    """Answer a ticket's pending interactive prompt (see 'loom status').
+
+    For headless use without the dashboard — `loom work` is busy running
+    its own async loop in its terminal, so answering has to come from a
+    separate invocation."""
+    repo_root = _repo_root()
+    _require_loom_dir(repo_root)
+    api = DashboardAPI(repo_root)
+
+    prompt = api.pending_prompt(ticket_id)
+    if prompt is None:
+        typer.secho(f"Ticket #{ticket_id} has no pending prompt.", fg=typer.colors.RED)
+        raise typer.Exit(code=1)
+
+    api.submit_answer(ticket_id, response)
+    typer.secho(f"Sent response to ticket #{ticket_id}.", fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":

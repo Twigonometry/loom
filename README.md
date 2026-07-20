@@ -15,11 +15,13 @@ Loom was built using spec-driven development with Claude. See the original spec 
 
 This is a working MVP, not the full spec. Conservative-mode planning,
 implementation, and review are fully implemented end-to-end, as is scoped
-permission auto-accept for autonomous mode (see [Autonomous mode](#autonomous-mode)
-below). Autonomous *ticket generation*, additional reviewer agent types
-(security/performance/docs), interactive permission-prompt rendering, and
-pluggable sandboxing are designed as extension points in the interfaces
-below but are not implemented yet.
+permission auto-accept for autonomous mode and interactive permission-prompt
+handling for the `claude-code` executor (see [Autonomous mode](#autonomous-mode)
+and [Interactive prompts](#interactive-prompts) below — the latter is
+best-effort by nature, see its caveats). Autonomous *ticket generation*,
+additional reviewer agent types (security/performance/docs), and pluggable
+sandboxing are designed as extension points in the interfaces below but are
+not implemented yet.
 
 ## Install
 
@@ -43,7 +45,9 @@ python -m venv .venv
 ```
 
 Either way this installs the `loom` command via the project's console-script
-entry point.
+entry point, including the platform-appropriate PTY dependency
+(`pywinpty` on Windows, `ptyprocess` elsewhere) used for interactive prompt
+handling — see [Interactive prompts](#interactive-prompts).
 
 ## Quick start
 
@@ -190,17 +194,51 @@ Everything not explicitly allowed still falls back to Claude Code's normal
 creating new tickets from discovered work — is a separate, unimplemented
 piece of autonomous mode; enabling it here does not turn that on.
 
+## Interactive prompts
+
+Plain `claude -p` (print/non-interactive mode) has no TTY, so if it ever
+hits a permission prompt it can't resolve on its own — "Allow this edit?",
+"Do you trust this folder?" — it just blocks forever. To fix that, the
+`claude-code` executor's `implement`/`fix` calls run through a real
+pseudo-terminal (`executors/pty_session.py`, pywinpty on Windows /
+ptyprocess elsewhere) instead of a plain subprocess pipe. If a prompt shows
+up, Loom detects it and resolves it one of two ways:
+
+- **Autonomous mode**: checked against `.loom/permissions.yaml`'s allow-list
+  first (same lists used for the `.claude/settings.json` scoping above) —
+  matched prompts are answered automatically without asking anyone.
+- **Anything else**: the ticket's status becomes `AwaitingInput`, visible in
+  `loom status` and highlighted (⏳) in `loom dashboard`. Answer it with
+  `loom answer <ticket_id> <response>` from another terminal, or through the
+  dashboard's input box — `loom work` itself is busy running its own async
+  loop and can't prompt you directly.
+
+Under the hood this is a file-based mailbox
+(`.loom/state/sessions/<ticket_id>/{prompt,answer}.json`), the same "files
+are the persistence layer" approach used for `.loom/state/scheduler.json` —
+it works whether `loom work` and whoever answers are in the same terminal
+or different ones.
+
+**This is best-effort, not a stable contract.** Claude Code's interactive
+prompt UI isn't documented and can change between versions. Detection is
+regex + an idle-time heuristic (`.loom/prompt_patterns.yaml`, created by
+`loom init` and tunable if the defaults stop matching), not a real parser.
+If a prompt goes undetected, the ticket just hangs the way plain `-p` mode
+always did — this reduces that risk, it doesn't eliminate it.
+
 ## Repository layout Loom creates
 
 ```
 .loom/
   config.yaml
   standards.md
-  permissions.yaml  # autonomous-mode allow/deny lists (see Autonomous mode above)
+  permissions.yaml       # autonomous-mode allow/deny lists (see Autonomous mode above)
+  prompt_patterns.yaml    # interactive-prompt detection patterns (see Interactive prompts above)
   tickets/        # one <id>.md per ticket — frontmatter + Markdown body
   suggestions/     # reserved for conservative-mode ticket suggestions
   reviews/         # reserved for persisted review records
   state/           # scheduler.json — current queue/worktree snapshot
+    sessions/<id>/   # prompt.json / answer.json mailbox for interactive prompts
   logs/            # events.log — JSONL activity log
 .worktrees/
   ticket-<id>/     # one git worktree per ticket, on branch ticket/<id>-<slug>
@@ -217,9 +255,9 @@ src/loom/
   config_template.yml       # field descriptors the configure wizard walks
   permissions.py             # .loom/permissions.yaml <-> .claude/settings.json translation
   init.py                  # `loom init` scaffolding
-  cli.py                   # Typer app: init/new/plan/work/status/dashboard/configure
+  cli.py                   # Typer app: init/new/plan/work/status/dashboard/configure/answer
   tickets/
-    model.py                # Ticket, Status
+    model.py                # Ticket, Status (includes AwaitingInput)
     store.py                 # TicketStore: CRUD over .loom/tickets/*.md
   git/
     workspace.py             # GitWorkspace: allow-listed git subprocess calls only
@@ -227,6 +265,8 @@ src/loom/
     base.py                  # Executor protocol (plan/implement/review/fix)
     mock.py                  # deterministic executor used by the test suite
     claude_code.py            # shells out to `claude -p`, ANTHROPIC_* env passthrough
+    pty_session.py             # cross-platform PTY wrapper (pywinpty / ptyprocess)
+    interactive_session.py      # PromptDetector + InteractiveSession: detect/resolve prompts
     openai_compatible.py       # generic OpenAI-compatible executor: generate/list_models/health
     ollama.py                  # OllamaExecutor: native /api/tags, /api/version routes
     vllm.py                     # VLLMExecutor: dedicated /health route
@@ -241,8 +281,9 @@ src/loom/
     scheduler.py               # async loop driving tickets through the pipeline
     events.py                   # EventBus, JSONL log
     state.py                    # .loom/state/scheduler.json read/write
+    mailbox.py                   # prompt/answer file protocol shared with DashboardAPI
   dashboard/
-    api.py                     # DashboardAPI: read-only facade over store/state/logs
+    api.py                     # DashboardAPI: read-mostly facade + submit_answer()
     tui.py                       # Textual app, consumes only DashboardAPI
 ```
 
@@ -269,7 +310,9 @@ pytest
 Tests run against `MockExecutor` and real (temporary) git repos — no
 network access or real LLM/`claude` binary required. `GitWorkspace` tests
 are the only ones that shell out to a real `git`; executor HTTP/subprocess
-calls are mocked at the `httpx`/`asyncio.create_subprocess_exec` boundary.
+calls are mocked at the `httpx`/`asyncio.create_subprocess_exec` boundary,
+and `InteractiveSession` is tested against a fake in-memory PTY (no real
+process spawned) — see `tests/test_interactive_session.py`.
 
 ## Known limitations
 
@@ -279,8 +322,11 @@ calls are mocked at the `httpx`/`asyncio.create_subprocess_exec` boundary.
   noticeably less reliable than a real coding-agent CLI, and it'll raise
   (not silently skip) if the model's output doesn't parse or a SEARCH block
   doesn't match exactly once.
-- Autonomous *ticket generation*, extra reviewer agent types, interactive
-  permission-prompt rendering (for non-autonomous human-in-the-loop use),
-  and pluggable sandboxing are not implemented yet (config validates the
-  fields; behavior is a documented gap). Scoped permission auto-accept for
-  autonomous mode *is* implemented — see Autonomous mode above.
+- Interactive prompt detection (see Interactive prompts above) is a
+  best-effort heuristic against an undocumented UI, not a stable contract —
+  an unrecognized prompt hangs the ticket the same way plain `-p` mode
+  always did.
+- Autonomous *ticket generation*, extra reviewer agent types, and pluggable
+  sandboxing are not implemented yet (config validates the fields; behavior
+  is a documented gap). Scoped permission auto-accept and interactive
+  prompt handling *are* implemented — see the sections above.
