@@ -17,7 +17,7 @@ def test_load_descriptors_covers_expected_fields():
 def test_load_descriptors_provider_choices_match_implemented_executors():
     descriptors = load_descriptors()
     provider = next(d for d in descriptors if d["path"] == "executor.provider")
-    assert set(provider["choices"]) == {"mock", "claude-code", "openai"}
+    assert set(provider["choices"]) == {"mock", "claude-code", "openai", "ollama", "vllm"}
 
 
 def test_get_nested_reads_dotted_path():

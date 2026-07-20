@@ -15,6 +15,10 @@ class ExecutorConfig(BaseModel):
     model: str | None = None
     endpoint: str | None = None
     api_key: str | None = None
+    # Distinct from api_key: Claude Code's own ANTHROPIC_AUTH_TOKEN, used for
+    # custom/proxy auth (e.g. a local model server) rather than a real
+    # Anthropic API key.
+    auth_token: str | None = None
 
 
 class AutonomousConfig(BaseModel):

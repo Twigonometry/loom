@@ -13,18 +13,23 @@
 - path: executor.provider
   prompt: Executor provider
   default: mock
-  choices: [mock, claude-code, openai]
+  choices: [mock, claude-code, openai, ollama, vllm]
 
 - path: executor.model
   prompt: Model name
   default: null
 
 - path: executor.endpoint
-  prompt: Endpoint URL (required for provider openai)
+  prompt: Endpoint URL (openai/ollama/vllm, or a local model server for claude-code)
   default: null
 
 - path: executor.api_key
   prompt: API key (leave blank if not required)
+  default: null
+  secret: true
+
+- path: executor.auth_token
+  prompt: Auth token (claude-code only, for ANTHROPIC_AUTH_TOKEN against a local server)
   default: null
   secret: true
 

@@ -56,15 +56,17 @@ don't belong in version control (`.worktrees/`, `.loom/state/`,
 `.loom/logs/`) to `.gitignore` — tickets, config, and standards stay tracked.
 
 Set an executor in `.loom/config.yaml` (defaults to `mock`, which is only
-useful for testing Loom itself):
+useful for testing Loom itself) — either edit the file directly or run
+`loom configure` for an interactive wizard with bracketed defaults:
 
 ```yaml
 executor:
-  provider: claude-code   # or: openai, mock
+  provider: claude-code   # or: openai, ollama, vllm, mock
   model: opus
 ```
 
-Then:
+See [Executor examples](#executor-examples) below for worked Ollama/vLLM
+configs. Then:
 
 ```bash
 loom plan spec.md         # Planner turns a spec into dependency-aware tickets
@@ -98,10 +100,11 @@ when ready.
 
 ```yaml
 executor:
-  provider: mock          # mock | claude-code | openai
+  provider: mock          # mock | claude-code | openai | ollama | vllm
   model: null
-  endpoint: null          # required for provider: openai
+  endpoint: null          # required for openai; optional for ollama/vllm (sensible localhost defaults)
   api_key: null
+  auth_token: null        # claude-code only: ANTHROPIC_AUTH_TOKEN, distinct from api_key
 autonomous:
   enabled: false           # ticket auto-generation is not implemented yet
   max_generated_tickets: 20
@@ -112,7 +115,48 @@ autonomous:
 ```
 
 Optional `.loom/standards.md` is included in every Planner/Worker/Reviewer
-prompt if present.
+prompt if present. Run `loom configure` instead of hand-editing this file if
+you want an interactive prompt for each field (see `config_template.yml` for
+the field list — that's the file to extend when adding new config options).
+
+## Executor examples
+
+**Claude Code against a local model server** (e.g. Ollama's
+[Claude Code integration](https://docs.ollama.com/integrations/claude-code#manual-setup)):
+
+```yaml
+executor:
+  provider: claude-code
+  model: qwen3-coder
+  endpoint: http://localhost:11434     # -> ANTHROPIC_BASE_URL
+  auth_token: ollama                    # -> ANTHROPIC_AUTH_TOKEN (dummy value Ollama accepts)
+```
+
+**Ollama directly** (no Claude Code CLI involved — Loom talks to Ollama's
+OpenAI-compatible chat endpoint and applies file edits itself via
+SEARCH/REPLACE blocks):
+
+```yaml
+executor:
+  provider: ollama
+  model: qwen3-coder
+  endpoint: http://localhost:11434/v1   # optional — this is the default
+```
+
+**vLLM**, same shape:
+
+```yaml
+executor:
+  provider: vllm
+  model: Qwen/Qwen2.5-Coder-7B-Instruct
+  endpoint: http://localhost:8000/v1    # optional — this is the default
+```
+
+The `ollama`/`vllm`/generic `openai` executors can't edit files natively the
+way the `claude` CLI does, so Loom asks the model to express changes as
+fenced SEARCH/REPLACE (or CREATE, for new files) blocks and applies them
+itself — see `executors/file_edit.py`. This is noticeably less reliable
+than a real coding-agent CLI; expect more `Blocked` tickets on complex changes.
 
 ## Repository layout Loom creates
 
@@ -136,8 +180,10 @@ Loom never writes outside `.loom/` and `.worktrees/`.
 ```
 src/loom/
   config.py               # LoomConfig / ExecutorConfig / AutonomousConfig (pydantic)
+  config_template.py       # loads config_template.yml for `loom configure`
+  config_template.yml       # field descriptors the configure wizard walks
   init.py                  # `loom init` scaffolding
-  cli.py                   # Typer app: init/new/plan/work/status/dashboard
+  cli.py                   # Typer app: init/new/plan/work/status/dashboard/configure
   tickets/
     model.py                # Ticket, Status
     store.py                 # TicketStore: CRUD over .loom/tickets/*.md
@@ -146,8 +192,11 @@ src/loom/
   executors/
     base.py                  # Executor protocol (plan/implement/review/fix)
     mock.py                  # deterministic executor used by the test suite
-    claude_code.py            # shells out to `claude -p`
-    openai_compatible.py       # talks to any OpenAI-compatible chat endpoint
+    claude_code.py            # shells out to `claude -p`, ANTHROPIC_* env passthrough
+    openai_compatible.py       # generic OpenAI-compatible executor: generate/list_models/health
+    ollama.py                  # OllamaExecutor: native /api/tags, /api/version routes
+    vllm.py                     # VLLMExecutor: dedicated /health route
+    file_edit.py                 # SEARCH/REPLACE + CREATE block parsing/application
     registry.py                # provider name -> Executor instance
   prompts/
     engine.py                 # renders templates/*.md via {{TOKEN}} substitution
@@ -183,15 +232,19 @@ frontend shouldn't require touching orchestration logic.
 pytest
 ```
 
-47 tests, all against `MockExecutor` and real (temporary) git repos — no
+Tests run against `MockExecutor` and real (temporary) git repos — no
 network access or real LLM/`claude` binary required. `GitWorkspace` tests
-are the only ones that shell out to a real `git`.
+are the only ones that shell out to a real `git`; executor HTTP/subprocess
+calls are mocked at the `httpx`/`asyncio.create_subprocess_exec` boundary.
 
 ## Known limitations
 
 - `loom work` is a single drain-the-queue pass, not a daemon.
-- The `openai` executor's implement/fix is a single chat-completion call
-  with no local file-editing loop — it's a much weaker worker than a real
-  coding-agent CLI.
-- Autonomous mode, extra reviewer agent types, and sandboxing backends are
-  not implemented (config validates the fields; behavior is a documented gap).
+- The `openai`/`ollama`/`vllm` executors' implement/fix relies on the model
+  correctly emitting SEARCH/REPLACE blocks (see Executor examples above) —
+  noticeably less reliable than a real coding-agent CLI, and it'll raise
+  (not silently skip) if the model's output doesn't parse or a SEARCH block
+  doesn't match exactly once.
+- Autonomous mode, extra reviewer agent types, permission auto-accept
+  scoping, and pluggable sandboxing are not implemented yet (config
+  validates the fields; behavior is a documented gap).

@@ -7,11 +7,11 @@ from loom.config import LoomConfig
 
 runner = CliRunner()
 
-# Answers for the 10 prompts in config_template.yml, in order:
-# provider, model, endpoint, api_key, autonomous.enabled,
+# Answers for the 11 prompts in config_template.yml, in order:
+# provider, model, endpoint, api_key, auth_token, autonomous.enabled,
 # max_generated_tickets, max_active_worktrees, max_parallel_agents,
 # max_review_iterations, max_dependency_depth
-ANSWERS = "claude-code\nopus\n\n\ny\n30\n\n\n\n\n"
+ANSWERS = "claude-code\nopus\n\n\n\ny\n30\n\n\n\n\n"
 
 
 def _init(tmp_git_repo: Path, monkeypatch) -> None:
@@ -51,8 +51,8 @@ def test_configure_reruns_using_previous_answers_as_new_defaults(tmp_git_repo: P
     _init(tmp_git_repo, monkeypatch)
     runner.invoke(app, ["configure"], input=ANSWERS)
 
-    # Second run: accept every default by pressing enter for all 10 prompts.
-    second = runner.invoke(app, ["configure"], input="\n" * 10)
+    # Second run: accept every default by pressing enter for all 11 prompts.
+    second = runner.invoke(app, ["configure"], input="\n" * 11)
     assert second.exit_code == 0, second.output
     assert "[claude-code]" in second.output
     assert "[opus]" in second.output
