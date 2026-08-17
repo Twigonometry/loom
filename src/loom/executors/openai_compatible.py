@@ -15,7 +15,7 @@ import httpx
 
 from loom.executors.base import ExecutorContext, ImplementResult, PlanResult, ReviewResult
 from loom.executors.file_edit import EDIT_FORMAT_INSTRUCTIONS, apply_edit_blocks
-from loom.executors.parsing import extract_yaml_block
+from loom.executors.parsing import extract_tickets_list, extract_yaml_block
 
 
 class OpenAIExecutor:
@@ -61,7 +61,7 @@ class OpenAIExecutor:
     async def plan(self, ctx: ExecutorContext) -> PlanResult:
         output = await self.generate(ctx.prompt)
         parsed = extract_yaml_block(output)
-        tickets = parsed.get("tickets", []) if isinstance(parsed, dict) else parsed
+        tickets = extract_tickets_list(parsed)
         return PlanResult(tickets=tickets, raw_output=output)
 
     async def implement(self, ctx: ExecutorContext) -> ImplementResult:

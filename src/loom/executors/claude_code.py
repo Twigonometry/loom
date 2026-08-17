@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 from pathlib import Path
 
 from loom.executors.base import ExecutorContext, ImplementResult, PlanResult, ReviewResult
 from loom.executors.interactive_session import InteractiveSession, PromptDetector, load_prompt_patterns
-from loom.executors.parsing import extract_yaml_block
+from loom.executors.parsing import extract_tickets_list, extract_yaml_block
 from loom.permissions import DEFAULT_PERMISSIONS, to_claude_settings
 
 
@@ -67,8 +68,23 @@ class ClaudeCodeExecutor:
             json.dumps(settings, indent=2), encoding="utf-8"
         )
 
+    def _resolve_binary(self) -> str:
+        # asyncio.create_subprocess_exec and the PTY libraries call CreateProcess
+        # directly on Windows, which does NOT do the shell's PATHEXT-based
+        # extension search — a bare "claude" fails with WinError 2 even though
+        # it works fine typed into a terminal, because npm installs it as
+        # claude.cmd. shutil.which() does the same PATHEXT resolution a shell
+        # would, so resolve to a real path up front instead of guessing.
+        resolved = shutil.which(self.binary)
+        if resolved is None:
+            raise FileNotFoundError(
+                f"'{self.binary}' not found on PATH. Is Claude Code installed "
+                "and available in this shell?"
+            )
+        return resolved
+
     def _argv(self, prompt: str, extra_args: list[str] | None) -> list[str]:
-        args = [self.binary, "-p", prompt]
+        args = [self._resolve_binary(), "-p", prompt]
         if self.model:
             args += ["--model", self.model]
         if extra_args:
@@ -118,7 +134,7 @@ class ClaudeCodeExecutor:
     async def plan(self, ctx: ExecutorContext) -> PlanResult:
         output, _ = await self._run(ctx.prompt, ctx.worktree)
         parsed = extract_yaml_block(output)
-        tickets = parsed.get("tickets", []) if isinstance(parsed, dict) else parsed
+        tickets = extract_tickets_list(parsed)
         return PlanResult(tickets=tickets, raw_output=output)
 
     async def implement(self, ctx: ExecutorContext) -> ImplementResult:

@@ -1,13 +1,30 @@
-"""Configuration module: loads and validates .loom/config.yaml."""
+"""Configuration module: loads and validates .loom/config.yaml, merged with
+.loom/config_secret.yaml (gitignored by default — see `loom configure`,
+which is what actually splits secret fields into it)."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, Field
 
 DEFAULT_CONFIG_RELPATH = Path(".loom") / "config.yaml"
+SECRET_CONFIG_RELPATH = Path(".loom") / "config_secret.yaml"
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    """Recursively merge `override` into `base`, returning a new dict.
+    Non-dict values in `override` win outright; nested dicts merge key by
+    key rather than replacing the whole sub-dict."""
+    merged: dict[str, Any] = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
 
 
 class ExecutorConfig(BaseModel):
@@ -42,9 +59,18 @@ class LoomConfig(BaseModel):
     @classmethod
     def load_from_repo(cls, repo_root: Path) -> "LoomConfig":
         config_path = repo_root / DEFAULT_CONFIG_RELPATH
-        if not config_path.exists():
+        secret_path = repo_root / SECRET_CONFIG_RELPATH
+
+        data: dict = {}
+        if config_path.exists():
+            data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        if secret_path.exists():
+            secret_data = yaml.safe_load(secret_path.read_text(encoding="utf-8")) or {}
+            data = deep_merge(data, secret_data)
+
+        if not data:
             return cls()
-        return cls.load(config_path)
+        return cls.model_validate(data)
 
     def to_yaml(self) -> str:
         return yaml.safe_dump(self.model_dump(), sort_keys=False)

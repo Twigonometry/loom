@@ -102,7 +102,7 @@ Concurrency is capped by `autonomous.max_parallel_agents` and
 merged automatically — inspect the resulting branches yourself and merge
 when ready.
 
-## Configuration (`.loom/config.yaml`)
+## Configuration (`.loom/config.yaml` + `.loom/config_secret.yaml`)
 
 ```yaml
 executor:
@@ -121,10 +121,21 @@ autonomous:
   max_dependency_depth: 4
 ```
 
+`api_key` and `auth_token` never actually get written into `config.yaml` — run
+`loom configure` (see below) and they're saved to `.loom/config_secret.yaml`
+instead, which `loom init` adds to `.gitignore` by default. Both files are
+merged transparently at load time (`LoomConfig.load_from_repo`), so nothing
+else needs to know the value came from a second file. If you hand-edit
+config.yaml directly instead of using the wizard, put secrets in
+`config_secret.yaml` yourself — anything you type into `config.yaml` is
+exactly as committed as the rest of the file.
+
 Optional `.loom/standards.md` is included in every Planner/Worker/Reviewer
-prompt if present. Run `loom configure` instead of hand-editing this file if
-you want an interactive prompt for each field (see `config_template.yml` for
-the field list — that's the file to extend when adding new config options).
+prompt if present. Run `loom configure` for an interactive wizard instead of
+hand-editing these files — it also only asks about fields relevant to
+whichever `executor.provider` you pick (e.g. `auth_token` is skipped
+entirely unless you chose `claude-code`). See `config_template.yml` for the
+field list — that's the file to extend when adding new config options.
 
 ## Executor examples
 
@@ -231,6 +242,7 @@ always did — this reduces that risk, it doesn't eliminate it.
 ```
 .loom/
   config.yaml
+  config_secret.yaml       # api_key/auth_token — gitignored by default, see Configuration above
   standards.md
   permissions.yaml       # autonomous-mode allow/deny lists (see Autonomous mode above)
   prompt_patterns.yaml    # interactive-prompt detection patterns (see Interactive prompts above)

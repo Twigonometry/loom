@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import subprocess
 import sys
@@ -10,11 +11,12 @@ from pathlib import Path
 
 import click
 import typer
+import yaml
 
 from loom.agents.planner import Planner
 from loom.agents.reviewer import Reviewer
 from loom.agents.worker import Worker
-from loom.config import LoomConfig
+from loom.config import LoomConfig, deep_merge
 from loom.config_template import get_nested, load_descriptors, set_nested
 from loom.dashboard.api import DashboardAPI
 from loom.executors.registry import build_executor
@@ -43,7 +45,32 @@ def _require_loom_dir(repo_root: Path) -> Path:
     return loom_dir
 
 
+def _handle_errors(func):
+    """Every command gets this: an unhandled exception anywhere in the call
+    stack (bad YAML, a missing binary, a malformed model response, a git
+    failure...) prints a clean message and exits 1 instead of dumping a raw
+    Python traceback on the user. typer.Exit (deliberate, already-handled
+    exits like _require_loom_dir's) and Ctrl-C pass through un-mangled."""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except (typer.Exit, click.exceptions.Exit):
+            raise
+        except KeyboardInterrupt:
+            typer.echo()
+            typer.secho("Interrupted.", fg=typer.colors.YELLOW)
+            raise typer.Exit(code=130)
+        except Exception as exc:
+            typer.secho(f"{type(exc).__name__}: {exc}", fg=typer.colors.RED)
+            raise typer.Exit(code=1)
+
+    return wrapper
+
+
 @app.command()
+@_handle_errors
 def init() -> None:
     """Initialize Loom in the current git repository."""
     repo_root = _repo_root()
@@ -78,17 +105,28 @@ def init() -> None:
 
 
 @app.command()
+@_handle_errors
 def configure() -> None:
-    """Interactively edit .loom/config.yaml."""
+    """Interactively edit .loom/config.yaml (and .loom/config_secret.yaml
+    for secret fields like API keys — gitignored by default)."""
     repo_root = _repo_root()
     loom_dir = _require_loom_dir(repo_root)
     config_path = loom_dir / "config.yaml"
+    secret_path = loom_dir / "config_secret.yaml"
 
-    existing_data = LoomConfig.load(config_path).model_dump() if config_path.exists() else {}
+    existing_data = LoomConfig.load_from_repo(repo_root).model_dump()
 
     answers: dict = {}
+    secret_answers: dict = {}
+    provider_answer = None
+
     for descriptor in load_descriptors():
         path = descriptor["path"]
+
+        when_provider = descriptor.get("when_provider")
+        if when_provider and provider_answer not in when_provider:
+            continue
+
         current = get_nested(existing_data, path)
         default = current if current is not None else descriptor.get("default")
         field_type = descriptor.get("type", "str")
@@ -115,14 +153,26 @@ def configure() -> None:
             )
             value = raw if raw != "" else None
 
-        set_nested(answers, path, value)
+        if path == "executor.provider":
+            provider_answer = value
 
-    config = LoomConfig.model_validate(answers)
-    config.save(config_path)
+        set_nested(secret_answers if descriptor.get("secret") else answers, path, value)
+
+    # Validate the full picture (secrets included) before writing anything,
+    # but only ever persist secret values into the gitignored file — never
+    # into .loom/config.yaml.
+    LoomConfig.model_validate(deep_merge(answers, secret_answers))
+
+    config_path.write_text(yaml.safe_dump(answers, sort_keys=False), encoding="utf-8")
     typer.secho(f"Saved {config_path.relative_to(repo_root)}", fg=typer.colors.GREEN)
+
+    if secret_answers:
+        secret_path.write_text(yaml.safe_dump(secret_answers, sort_keys=False), encoding="utf-8")
+        typer.secho(f"Saved {secret_path.relative_to(repo_root)} (gitignored)", fg=typer.colors.GREEN)
 
 
 @app.command()
+@_handle_errors
 def new(file: Path = typer.Argument(None, help="Pre-written ticket file to ingest.")) -> None:
     """Create a new ticket."""
     repo_root = _repo_root()
@@ -157,6 +207,7 @@ def new(file: Path = typer.Argument(None, help="Pre-written ticket file to inges
 
 
 @app.command()
+@_handle_errors
 def plan(spec_file: Path) -> None:
     """Plan tickets from a specification file."""
     repo_root = _repo_root()
@@ -184,6 +235,7 @@ def plan(spec_file: Path) -> None:
 
 
 @app.command()
+@_handle_errors
 def work() -> None:
     """Run the scheduler: implement and review all currently-ready tickets."""
     repo_root = _repo_root()
@@ -216,6 +268,7 @@ def work() -> None:
 
 
 @app.command()
+@_handle_errors
 def status() -> None:
     """Show ticket queue, active worktrees, and recent activity."""
     repo_root = _repo_root()
@@ -252,6 +305,7 @@ def status() -> None:
 
 
 @app.command()
+@_handle_errors
 def dashboard() -> None:
     """Launch the terminal dashboard."""
     from loom.dashboard.tui import run_dashboard
@@ -262,6 +316,7 @@ def dashboard() -> None:
 
 
 @app.command()
+@_handle_errors
 def answer(ticket_id: int, response: str) -> None:
     """Answer a ticket's pending interactive prompt (see 'loom status').
 

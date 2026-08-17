@@ -9,7 +9,7 @@ from loom.config import ExecutorConfig
 from loom.executors.base import ExecutorContext
 from loom.executors.claude_code import ClaudeCodeExecutor
 from loom.executors.openai_compatible import OpenAIExecutor
-from loom.executors.parsing import MissingStructuredOutput, extract_yaml_block
+from loom.executors.parsing import MissingStructuredOutput, extract_tickets_list, extract_yaml_block
 from loom.executors.registry import UnknownExecutorProvider, build_executor
 from loom.executors.mock import MockExecutor
 from loom.executors.claude_code import ClaudeCodeExecutor as CCE
@@ -26,6 +26,34 @@ def test_extract_yaml_block_missing_raises():
         extract_yaml_block("no fenced block here")
 
 
+def test_extract_tickets_list_from_normal_dict():
+    assert extract_tickets_list({"tickets": [{"title": "A"}]}) == [{"title": "A"}]
+
+
+def test_extract_tickets_list_handles_null_tickets_key():
+    # `tickets:` with no value parses to {"tickets": None} — the key exists,
+    # so dict.get("tickets", []) would return None instead of the default.
+    # This is the exact shape that crashed `len(drafts)` in Planner.
+    assert extract_tickets_list({"tickets": None}) == []
+
+
+def test_extract_tickets_list_handles_missing_tickets_key():
+    assert extract_tickets_list({}) == []
+
+
+def test_extract_tickets_list_handles_bare_list_output():
+    assert extract_tickets_list([{"title": "A"}]) == [{"title": "A"}]
+
+
+def test_extract_tickets_list_handles_none_parsed():
+    assert extract_tickets_list(None) == []
+
+
+def test_extract_tickets_list_raises_on_non_list_tickets():
+    with pytest.raises(MissingStructuredOutput):
+        extract_tickets_list({"tickets": "not a list"})
+
+
 class _FakeProcess:
     def __init__(self, stdout: bytes, returncode: int = 0):
         self._stdout = stdout
@@ -33,6 +61,17 @@ class _FakeProcess:
 
     async def communicate(self):
         return self._stdout, b""
+
+
+@pytest.fixture(autouse=True)
+def _resolved_claude_binary(monkeypatch):
+    """Every ClaudeCodeExecutor test below spawns a process — pretend
+    `claude` resolves to a real path so tests don't depend on it actually
+    being installed on whatever machine runs the suite. Tests specifically
+    covering the "not found" case override this locally."""
+    monkeypatch.setattr(
+        "loom.executors.claude_code.shutil.which", lambda binary: f"/resolved/{binary}"
+    )
 
 
 @pytest.mark.asyncio
@@ -49,8 +88,18 @@ async def test_claude_code_executor_implement_uses_subprocess(tmp_path: Path):
     assert result.success is True
     assert result.raw_output == "done"
     args = create_exec.call_args.args
-    assert args[0] == "claude"
+    assert args[0] == "/resolved/claude"
     assert "-p" in args
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_raises_clear_error_when_binary_missing(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("loom.executors.claude_code.shutil.which", lambda binary: None)
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="not found on PATH"):
+        await executor.implement(ctx)
 
 
 @pytest.mark.asyncio

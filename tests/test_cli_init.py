@@ -56,6 +56,7 @@ def test_cli_init_accepting_gitignore_prompt_writes_entries(tmp_git_repo: Path, 
     assert ".worktrees/" in gitignore
     assert ".loom/state/" in gitignore
     assert ".loom/logs/" in gitignore
+    assert ".loom/config_secret.yaml" in gitignore
 
 
 def test_cli_init_prompts_for_git_init_when_not_a_repo(tmp_path: Path, monkeypatch):
@@ -105,6 +106,28 @@ def test_cli_answer_no_pending_prompt_fails(tmp_git_repo: Path, monkeypatch):
     result = runner.invoke(app, ["answer", "1", "yes"])
     assert result.exit_code == 1
     assert "no pending prompt" in result.output.lower()
+
+
+def test_cli_plan_with_missing_spec_file_fails_cleanly(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+
+    result = runner.invoke(app, ["plan", "does-not-exist.md"])
+
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert "FileNotFoundError" in result.output
+
+
+def test_cli_configure_with_corrupt_config_yaml_fails_cleanly(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+    (tmp_git_repo / ".loom" / "config.yaml").write_text(": not valid yaml : :", encoding="utf-8")
+
+    result = runner.invoke(app, ["configure"], input="\n" * 20)
+
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
 
 
 def test_cli_answer_writes_mailbox_and_status_shows_prompt(tmp_git_repo: Path, monkeypatch):

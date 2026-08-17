@@ -13,7 +13,12 @@ from loom.permissions import default_permissions_yaml
 
 LOOM_SUBDIRS = ["tickets", "suggestions", "reviews", "prompts", "agents", "logs", "state"]
 
-DEFAULT_GITIGNORE_ENTRIES = [".worktrees/", ".loom/state/", ".loom/logs/"]
+DEFAULT_GITIGNORE_ENTRIES = [
+    ".worktrees/",
+    ".loom/state/",
+    ".loom/logs/",
+    ".loom/config_secret.yaml",
+]
 
 
 class NotAGitRepository(Exception):

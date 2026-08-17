@@ -62,3 +62,56 @@ def test_configure_reruns_using_previous_answers_as_new_defaults(tmp_git_repo: P
     assert config.executor.provider == "claude-code"
     assert config.executor.model == "opus"
     assert config.autonomous.max_generated_tickets == 30
+
+
+def test_configure_mock_provider_skips_executor_specific_prompts(tmp_git_repo: Path, monkeypatch):
+    _init(tmp_git_repo, monkeypatch)
+
+    # Only 7 prompts for mock: provider + the 6 autonomous fields — model/
+    # endpoint/api_key/auth_token are all irrelevant to mock and skipped.
+    result = runner.invoke(app, ["configure"], input="mock\n" + "\n" * 6)
+
+    assert result.exit_code == 0, result.output
+    assert "Model name" not in result.output
+    assert "Endpoint URL" not in result.output
+    assert "API key" not in result.output
+    assert "Auth token" not in result.output
+
+    config = LoomConfig.load_from_repo(tmp_git_repo)
+    assert config.executor.provider == "mock"
+    assert config.executor.model is None
+
+
+def test_configure_auth_token_only_prompted_for_claude_code(tmp_git_repo: Path, monkeypatch):
+    _init(tmp_git_repo, monkeypatch)
+
+    # openai needs model/endpoint/api_key but not auth_token (claude-code only).
+    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-test123\n" + "\n" * 6
+    result = runner.invoke(app, ["configure"], input=answers)
+
+    assert result.exit_code == 0, result.output
+    assert "Auth token" not in result.output
+
+    config = LoomConfig.load_from_repo(tmp_git_repo)
+    assert config.executor.provider == "openai"
+    assert config.executor.model == "gpt-4"
+    assert config.executor.auth_token is None
+
+
+def test_configure_secret_values_are_split_into_gitignored_file(tmp_git_repo: Path, monkeypatch):
+    _init(tmp_git_repo, monkeypatch)
+
+    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-super-secret\n" + "\n" * 6
+    result = runner.invoke(app, ["configure"], input=answers)
+    assert result.exit_code == 0, result.output
+
+    config_text = (tmp_git_repo / ".loom" / "config.yaml").read_text(encoding="utf-8")
+    assert "sk-super-secret" not in config_text
+
+    secret_path = tmp_git_repo / ".loom" / "config_secret.yaml"
+    assert secret_path.exists()
+    assert "sk-super-secret" in secret_path.read_text(encoding="utf-8")
+
+    # But it's still visible through the merged, application-facing load path.
+    config = LoomConfig.load_from_repo(tmp_git_repo)
+    assert config.executor.api_key == "sk-super-secret"

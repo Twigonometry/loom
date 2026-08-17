@@ -3,12 +3,16 @@
 # changes, it just walks this list.
 #
 # Fields:
-#   path:     dotted path into the LoomConfig structure (required)
-#   prompt:   text shown to the user (required)
-#   default:  fallback value when no config exists yet and nothing typed
-#   choices:  optional list — renders as a restricted choice prompt
-#   type:     "str" (default), "int", or "bool"
-#   secret:   optional bool — hides input (e.g. API keys)
+#   path:          dotted path into the LoomConfig structure (required)
+#   prompt:        text shown to the user (required)
+#   default:       fallback value when no config exists yet and nothing typed
+#   choices:       optional list — renders as a restricted choice prompt
+#   type:          "str" (default), "int", or "bool"
+#   secret:        optional bool — hides input and is saved to
+#                  .loom/config_secret.yaml (gitignored) instead of
+#                  .loom/config.yaml
+#   when_provider: optional list — only prompted when executor.provider's
+#                  already-given answer is one of these
 
 - path: executor.provider
   prompt: Executor provider
@@ -18,20 +22,24 @@
 - path: executor.model
   prompt: Model name
   default: null
+  when_provider: [claude-code, openai, ollama, vllm]
 
 - path: executor.endpoint
   prompt: Endpoint URL (openai/ollama/vllm, or a local model server for claude-code)
   default: null
+  when_provider: [claude-code, openai, ollama, vllm]
 
 - path: executor.api_key
   prompt: API key (leave blank if not required)
   default: null
   secret: true
+  when_provider: [claude-code, openai, ollama, vllm]
 
 - path: executor.auth_token
-  prompt: Auth token (claude-code only, for ANTHROPIC_AUTH_TOKEN against a local server)
+  prompt: Auth token (ANTHROPIC_AUTH_TOKEN, for a local server in place of a real API key)
   default: null
   secret: true
+  when_provider: [claude-code]
 
 - path: autonomous.enabled
   prompt: Enable autonomous mode
