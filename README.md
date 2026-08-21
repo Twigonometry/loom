@@ -235,6 +235,17 @@ Set `logging.log_executor_calls: false` (or run `loom plan`/`loom work
 sensitive repo content. `--log`/`--no-log` overrides the config for just
 that invocation.
 
+**Failures are diagnosed in priority order, not parsed blindly.** If the
+`claude` process itself fails (bad auth, unknown model, network error — a
+non-zero exit code) `plan`/`review`/`implement`/`fix` raise
+`ExecutorProcessError` with the exit code and `stderr` *before* ever
+attempting to parse the output as YAML/edit blocks — a failed call used to
+look just like malformed output and surface a confusing
+`MissingStructuredOutput` instead of the real problem. On the terminal you
+get a one-line, plain-language summary instead of a raw exception dump
+(`loom plan: the executor process failed (exit code 1): ...`); the full
+detail is always in `executor_calls.jsonl` when logging is on.
+
 ## Interactive prompts
 
 Plain `claude -p` (print/non-interactive mode) has no TTY, so if it ever

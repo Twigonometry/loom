@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from loom.config import ExecutorConfig
-from loom.executors.base import ExecutorContext
+from loom.executors.base import ExecutorContext, ExecutorProcessError
 from loom.executors.claude_code import ClaudeCodeExecutor
 from loom.executors.openai_compatible import OpenAIExecutor
 from loom.executors.parsing import MissingStructuredOutput, extract_tickets_list, extract_yaml_block
@@ -73,12 +73,13 @@ def test_extract_tickets_list_raises_on_non_list_tickets():
 
 
 class _FakeProcess:
-    def __init__(self, stdout: bytes, returncode: int = 0):
+    def __init__(self, stdout: bytes, returncode: int = 0, stderr: bytes = b""):
         self._stdout = stdout
+        self._stderr = stderr
         self.returncode = returncode
 
     async def communicate(self):
-        return self._stdout, b""
+        return self._stdout, self._stderr
 
 
 @pytest.fixture(autouse=True)
@@ -248,6 +249,80 @@ async def test_claude_code_executor_review_parses_yaml(tmp_path: Path):
 
     assert result.passed is False
     assert result.comments == "needs work"
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_plan_raises_process_error_before_parsing(tmp_path: Path):
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="plan this", worktree=tmp_path)
+    # Deliberately garbage/non-yaml stdout — if the exit-code check didn't
+    # run first, this would raise MissingStructuredOutput instead, hiding
+    # the real problem (auth failure, bad model name, etc).
+    fake = _FakeProcess(b"not yaml at all", returncode=1, stderr=b"Error: invalid model 'bogus'")
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake)):
+        with pytest.raises(ExecutorProcessError) as exc_info:
+            await executor.plan(ctx)
+
+    assert exc_info.value.returncode == 1
+    assert "invalid model" in str(exc_info.value)
+    assert exc_info.value.stderr == "Error: invalid model 'bogus'"
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_review_raises_process_error_before_parsing(tmp_path: Path):
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="review this", worktree=tmp_path)
+    fake = _FakeProcess(b"", returncode=1, stderr=b"Error: rate limited")
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake)):
+        with pytest.raises(ExecutorProcessError, match="rate limited"):
+            await executor.review(ctx)
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_implement_raises_process_error_instead_of_silent_failure(
+    tmp_path: Path,
+):
+    # Before this fix: a failed process returned ImplementResult(success=False)
+    # that nobody ever checked (Worker.implement doesn't inspect .success),
+    # so the ticket silently proceeded as if implementation had worked.
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="implement this", worktree=tmp_path)
+    fake = _FakeProcess(b"", returncode=1, stderr=b"Error: authentication failed")
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake)):
+        with pytest.raises(ExecutorProcessError, match="authentication failed"):
+            await executor.implement(ctx)
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_plan_still_raises_missing_structured_output_on_success(
+    tmp_path: Path,
+):
+    # Regression guard: the exit-code check must not swallow real parsing
+    # failures when the process actually succeeded (returncode 0).
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="plan this", worktree=tmp_path)
+    fake = _FakeProcess(b"no fenced yaml block here", returncode=0)
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake)):
+        with pytest.raises(MissingStructuredOutput):
+            await executor.plan(ctx)
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_process_error_falls_back_to_stdout_when_stderr_empty(
+    tmp_path: Path,
+):
+    executor = ClaudeCodeExecutor()
+    ctx = ExecutorContext(ticket_id=1, prompt="plan this", worktree=tmp_path)
+    # Some CLIs print their error to stdout rather than stderr.
+    fake = _FakeProcess(b"fatal: could not connect", returncode=1, stderr=b"")
+
+    with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake)):
+        with pytest.raises(ExecutorProcessError, match="could not connect"):
+            await executor.plan(ctx)
 
 
 def _fake_chat_response(content: str, url: str = "http://localhost:11434/v1/chat/completions") -> httpx.Response:
@@ -428,6 +503,17 @@ async def test_claude_code_executor_interactive_routes_through_pty_session(tmp_p
     assert ctor.called
     assert result.success is True
     assert result.raw_output == "implemented, no prompts\n"
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_interactive_raises_process_error_on_nonzero_exit(tmp_path: Path):
+    fake_pty = _FakePtyForClaudeCode(chunks=["Error: something went wrong\n"], exit_code=1)
+    executor = ClaudeCodeExecutor(interactive=True, state_dir=tmp_path / "state")
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch("loom.executors.pty_session.PtySession", return_value=fake_pty):
+        with pytest.raises(ExecutorProcessError, match="something went wrong"):
+            await executor.implement(ctx)
 
 
 @pytest.mark.asyncio

@@ -1,9 +1,13 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
 
 from loom.cli import app
+from loom.executors.base import ExecutorProcessError
+from loom.executors.file_edit import EditApplyError
+from loom.executors.parsing import MissingStructuredOutput
 from loom.init import NotAGitRepository, init_repo
 
 runner = CliRunner()
@@ -142,6 +146,61 @@ def test_cli_plan_with_missing_spec_file_fails_cleanly(tmp_git_repo: Path, monke
     assert result.exit_code == 1
     assert "Traceback" not in result.output
     assert "FileNotFoundError" in result.output
+
+
+def _plan_with_patched_planner_error(tmp_git_repo: Path, monkeypatch, exc: Exception):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+    spec_file = tmp_git_repo / "spec.md"
+    spec_file.write_text("Build a small feature.", encoding="utf-8")
+
+    with patch("loom.cli.Planner.plan_from_spec", side_effect=exc):
+        return runner.invoke(app, ["plan", str(spec_file)])
+
+
+def test_cli_plan_shows_friendly_message_for_missing_structured_output(
+    tmp_git_repo: Path, monkeypatch
+):
+    result = _plan_with_patched_planner_error(
+        tmp_git_repo, monkeypatch, MissingStructuredOutput("no fenced yaml block found")
+    )
+
+    assert result.exit_code == 1
+    assert "MissingStructuredOutput" not in result.output
+    assert "loom plan did not get a response in the expected format" in result.output
+    assert "executor_calls.jsonl" in result.output
+
+
+def test_cli_plan_shows_friendly_message_for_executor_process_error(
+    tmp_git_repo: Path, monkeypatch
+):
+    exc = ExecutorProcessError(
+        "'claude' exited with code 1: Error: invalid model", returncode=1, stderr="Error: invalid model"
+    )
+    result = _plan_with_patched_planner_error(tmp_git_repo, monkeypatch, exc)
+
+    assert result.exit_code == 1
+    assert "ExecutorProcessError" not in result.output
+    assert "exit code 1" in result.output
+    assert "Error: invalid model" in result.output
+
+
+def test_cli_plan_shows_friendly_message_for_edit_apply_error(tmp_git_repo: Path, monkeypatch):
+    result = _plan_with_patched_planner_error(
+        tmp_git_repo, monkeypatch, EditApplyError("No SEARCH/REPLACE blocks found")
+    )
+
+    assert result.exit_code == 1
+    assert "EditApplyError" not in result.output
+    assert "file-edit response couldn't be applied" in result.output
+    assert "executor_calls.jsonl" in result.output
+
+
+def test_cli_plan_unknown_exception_falls_back_to_raw_message(tmp_git_repo: Path, monkeypatch):
+    result = _plan_with_patched_planner_error(tmp_git_repo, monkeypatch, RuntimeError("something odd"))
+
+    assert result.exit_code == 1
+    assert "RuntimeError: something odd" in result.output
 
 
 def test_cli_configure_with_corrupt_config_yaml_fails_cleanly(tmp_git_repo: Path, monkeypatch):

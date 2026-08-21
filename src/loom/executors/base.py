@@ -33,6 +33,19 @@ class ReviewResult:
     raw_output: str = ""
 
 
+class ExecutorProcessError(Exception):
+    """The underlying process/API call itself failed (non-zero exit code,
+    HTTP error, etc.) — distinct from MissingStructuredOutput/EditApplyError,
+    which mean the call succeeded but its output didn't parse. Raised
+    before any output-parsing is attempted, so the real failure surfaces
+    instead of a confusing downstream parse error on empty/garbage output."""
+
+    def __init__(self, message: str, returncode: int | None = None, stderr: str = ""):
+        super().__init__(message)
+        self.returncode = returncode
+        self.stderr = stderr
+
+
 class Executor(Protocol):
     async def plan(self, ctx: ExecutorContext) -> PlanResult: ...
 

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import click
+import httpx
 import typer
 import yaml
 
@@ -19,6 +20,9 @@ from loom.agents.worker import Worker
 from loom.config import LoomConfig, deep_merge
 from loom.config_template import get_nested, load_descriptors, set_nested
 from loom.dashboard.api import DashboardAPI
+from loom.executors.base import ExecutorProcessError
+from loom.executors.file_edit import EditApplyError
+from loom.executors.parsing import MissingStructuredOutput
 from loom.executors.registry import build_executor
 from loom.git.workspace import GitWorkspace
 from loom.init import DEFAULT_GITIGNORE_ENTRIES, NotAGitRepository, ensure_gitignore_entries, init_repo
@@ -45,12 +49,45 @@ def _require_loom_dir(repo_root: Path) -> Path:
     return loom_dir
 
 
+_LOG_HINT = (
+    "Check .loom/logs/executor_calls.jsonl for the raw output "
+    "(or re-run with --log if you turned logging off)."
+)
+
+
+def _friendly_error_message(exc: Exception, command: str) -> str:
+    """Known failure modes get a plain-language summary instead of a raw
+    exception dump. The full detail — including the raw model output — is
+    already captured in .loom/logs/executor_calls.jsonl by LoggingExecutor
+    whenever the failure comes from an executor call (logging is on by
+    default), so the message here just needs to say what happened and
+    where to look, not repeat the whole payload. Anything not recognized
+    falls back to the raw type + message, since that's the best
+    information available for a case we haven't seen before."""
+    if isinstance(exc, ExecutorProcessError):
+        detail = exc.stderr.strip() or str(exc)
+        return f"loom {command}: the executor process failed (exit code {exc.returncode}): {detail}"
+    if isinstance(exc, MissingStructuredOutput):
+        return f"loom {command} did not get a response in the expected format. {_LOG_HINT}"
+    if isinstance(exc, EditApplyError):
+        return f"loom {command}: the model's file-edit response couldn't be applied. {_LOG_HINT}"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return (
+            f"loom {command}: the model endpoint returned an error "
+            f"({exc.response.status_code} {exc.response.reason_phrase}). {_LOG_HINT}"
+        )
+    if isinstance(exc, httpx.RequestError):
+        return f"loom {command}: could not reach the model endpoint. Is it running?"
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _handle_errors(func):
     """Every command gets this: an unhandled exception anywhere in the call
     stack (bad YAML, a missing binary, a malformed model response, a git
-    failure...) prints a clean message and exits 1 instead of dumping a raw
-    Python traceback on the user. typer.Exit (deliberate, already-handled
-    exits like _require_loom_dir's) and Ctrl-C pass through un-mangled."""
+    failure...) prints a clean, interpreted message and exits 1 instead of
+    dumping a raw Python traceback on the user. typer.Exit (deliberate,
+    already-handled exits like _require_loom_dir's) and Ctrl-C pass through
+    un-mangled."""
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -63,7 +100,7 @@ def _handle_errors(func):
             typer.secho("Interrupted.", fg=typer.colors.YELLOW)
             raise typer.Exit(code=130)
         except Exception as exc:
-            typer.secho(f"{type(exc).__name__}: {exc}", fg=typer.colors.RED)
+            typer.secho(_friendly_error_message(exc, func.__name__), fg=typer.colors.RED)
             raise typer.Exit(code=1)
 
     return wrapper

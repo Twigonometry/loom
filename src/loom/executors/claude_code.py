@@ -8,10 +8,25 @@ import os
 import shutil
 from pathlib import Path
 
-from loom.executors.base import ExecutorContext, ImplementResult, PlanResult, ReviewResult
+from loom.executors.base import (
+    ExecutorContext,
+    ExecutorProcessError,
+    ImplementResult,
+    PlanResult,
+    ReviewResult,
+)
 from loom.executors.interactive_session import InteractiveSession, PromptDetector, load_prompt_patterns
 from loom.executors.parsing import extract_tickets_list, extract_yaml_block
 from loom.permissions import DEFAULT_PERMISSIONS, to_claude_settings
+
+_PREVIEW_LIMIT = 2000
+
+
+def _preview(text: str) -> str:
+    text = text.strip()
+    if len(text) <= _PREVIEW_LIMIT:
+        return text
+    return text[:_PREVIEW_LIMIT] + f"\n... ({len(text) - _PREVIEW_LIMIT} more characters truncated)"
 
 
 class ClaudeCodeExecutor:
@@ -91,7 +106,7 @@ class ClaudeCodeExecutor:
             args += extra_args
         return args
 
-    async def _run(self, prompt: str, cwd, extra_args: list[str] | None = None) -> tuple[str, int]:
+    async def _run(self, prompt: str, cwd, extra_args: list[str] | None = None) -> tuple[str, str, int]:
         proc = await asyncio.create_subprocess_exec(
             *self._argv(prompt, extra_args),
             cwd=cwd,
@@ -99,8 +114,12 @@ class ClaudeCodeExecutor:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _stderr = await proc.communicate()
-        return stdout.decode("utf-8", errors="replace"), proc.returncode
+        stdout, stderr = await proc.communicate()
+        return (
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+            proc.returncode,
+        )
 
     async def _run_interactive(
         self, ctx: ExecutorContext, extra_args: list[str] | None
@@ -121,28 +140,52 @@ class ClaudeCodeExecutor:
         )
         return await session.run()
 
-    async def _run_editing(self, ctx: ExecutorContext) -> tuple[str, int]:
+    async def _run_checked(self, prompt: str, cwd, extra_args: list[str] | None = None) -> str:
+        """Runs `claude` non-interactively and returns stdout — raises
+        ExecutorProcessError immediately on a non-zero exit code, before
+        the caller ever attempts to parse the output as YAML/edit blocks.
+        A failed process (bad auth, unknown model, network error...)
+        otherwise looks just like malformed output and produces a
+        confusing MissingStructuredOutput instead of the real problem."""
+        stdout, stderr, returncode = await self._run(prompt, cwd, extra_args=extra_args)
+        if returncode != 0:
+            detail = _preview(stderr) or _preview(stdout) or "(no output)"
+            raise ExecutorProcessError(
+                f"'claude' exited with code {returncode}: {detail}",
+                returncode=returncode,
+                stderr=stderr,
+            )
+        return stdout
+
+    async def _run_editing_checked(self, ctx: ExecutorContext) -> str:
         extra_args = None
         if self.autonomous:
             self._write_permission_settings(ctx.worktree)
             extra_args = ["--permission-mode", "acceptEdits"]
 
         if self.interactive and self.state_dir is not None:
-            return await self._run_interactive(ctx, extra_args)
-        return await self._run(ctx.prompt, ctx.worktree, extra_args=extra_args)
+            output, exit_code = await self._run_interactive(ctx, extra_args)
+            if exit_code != 0:
+                raise ExecutorProcessError(
+                    f"'claude' exited with code {exit_code}: {_preview(output) or '(no output)'}",
+                    returncode=exit_code,
+                    stderr=output,
+                )
+            return output
+        return await self._run_checked(ctx.prompt, ctx.worktree, extra_args=extra_args)
 
     async def plan(self, ctx: ExecutorContext) -> PlanResult:
-        output, _ = await self._run(ctx.prompt, ctx.worktree)
+        output = await self._run_checked(ctx.prompt, ctx.worktree)
         parsed = extract_yaml_block(output)
         tickets = extract_tickets_list(parsed)
         return PlanResult(tickets=tickets, raw_output=output)
 
     async def implement(self, ctx: ExecutorContext) -> ImplementResult:
-        output, returncode = await self._run_editing(ctx)
-        return ImplementResult(raw_output=output, success=returncode == 0)
+        output = await self._run_editing_checked(ctx)
+        return ImplementResult(raw_output=output, success=True)
 
     async def review(self, ctx: ExecutorContext) -> ReviewResult:
-        output, _ = await self._run(ctx.prompt, ctx.worktree)
+        output = await self._run_checked(ctx.prompt, ctx.worktree)
         parsed = extract_yaml_block(output)
         return ReviewResult(
             passed=bool(parsed.get("passed", False)),
