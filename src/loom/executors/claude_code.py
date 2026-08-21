@@ -73,6 +73,15 @@ class ClaudeCodeExecutor:
             env["ANTHROPIC_AUTH_TOKEN"] = self.anthropic_auth_token
         if self.anthropic_api_key:
             env["ANTHROPIC_API_KEY"] = self.anthropic_api_key
+        if self.model:
+            # `--model` alone isn't enough against a custom ANTHROPIC_BASE_URL:
+            # Claude Code validates it against Anthropic's own known model
+            # catalog and silently falls back to its internal default
+            # (e.g. claude-opus-4-...) for a name it doesn't recognize —
+            # which is exactly what a local/third-party model name is.
+            # ANTHROPIC_MODEL is the same env-var passthrough mechanism as
+            # the three above and is what actually reaches a custom endpoint.
+            env["ANTHROPIC_MODEL"] = self.model
         return env
 
     def _write_permission_settings(self, cwd: Path) -> None:

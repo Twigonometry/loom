@@ -152,6 +152,15 @@ executor:
   auth_token: ollama                    # -> ANTHROPIC_AUTH_TOKEN (dummy value Ollama accepts)
 ```
 
+`model` here sets both the `--model` CLI flag *and* `ANTHROPIC_MODEL`. Against
+a custom `endpoint`, `--model` alone isn't enough — Claude Code validates it
+against Anthropic's own known model catalog and silently falls back to its
+internal default for a name it doesn't recognize (you'll see it try to use
+something like `claude-opus-4-...` instead of your model, with no obvious
+error pointing at why). `ANTHROPIC_MODEL` is the actual passthrough that
+reaches a custom endpoint, the same env-var mechanism as `endpoint`/
+`auth_token`/`api_key` above.
+
 **Ollama directly** (no Claude Code CLI involved — Loom talks to Ollama's
 OpenAI-compatible chat endpoint and applies file edits itself via
 SEARCH/REPLACE blocks):

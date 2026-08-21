@@ -124,6 +124,7 @@ async def test_claude_code_executor_raises_clear_error_when_binary_missing(tmp_p
 @pytest.mark.asyncio
 async def test_claude_code_executor_passes_anthropic_env_vars(tmp_path: Path):
     executor = ClaudeCodeExecutor(
+        model="qwen3-coder:30b",
         anthropic_base_url="http://localhost:11434",
         anthropic_auth_token="local-token",
         anthropic_api_key="local-key",
@@ -140,6 +141,30 @@ async def test_claude_code_executor_passes_anthropic_env_vars(tmp_path: Path):
     assert env["ANTHROPIC_BASE_URL"] == "http://localhost:11434"
     assert env["ANTHROPIC_AUTH_TOKEN"] == "local-token"
     assert env["ANTHROPIC_API_KEY"] == "local-key"
+    assert env["ANTHROPIC_MODEL"] == "qwen3-coder:30b"
+
+
+@pytest.mark.asyncio
+async def test_claude_code_executor_model_sets_both_flag_and_env_var(tmp_path: Path):
+    # --model alone isn't honored against a custom ANTHROPIC_BASE_URL — Claude
+    # Code validates it against its own known model catalog and silently
+    # falls back to its internal default for an unrecognized (e.g. local)
+    # model name. ANTHROPIC_MODEL is the actual passthrough that reaches a
+    # custom endpoint, so both need to carry the configured model.
+    executor = ClaudeCodeExecutor(model="qwen3-coder:30b")
+    ctx = ExecutorContext(ticket_id=1, prompt="do the thing", worktree=tmp_path)
+
+    with patch(
+        "asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProcess(b"done")),
+    ) as create_exec:
+        await executor.implement(ctx)
+
+    args = create_exec.call_args.args
+    env = create_exec.call_args.kwargs["env"]
+    assert "--model" in args
+    assert args[args.index("--model") + 1] == "qwen3-coder:30b"
+    assert env["ANTHROPIC_MODEL"] == "qwen3-coder:30b"
 
 
 @pytest.mark.asyncio
@@ -147,7 +172,7 @@ async def test_claude_code_executor_omits_anthropic_env_vars_when_unset(tmp_path
     # This process may itself be running inside a Claude Code session with
     # these already set — clear them so the test verifies Loom doesn't add
     # its own overrides, not that the ambient environment is clean.
-    for var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+    for var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"):
         monkeypatch.delenv(var, raising=False)
 
     executor = ClaudeCodeExecutor()
@@ -163,6 +188,7 @@ async def test_claude_code_executor_omits_anthropic_env_vars_when_unset(tmp_path
     assert "ANTHROPIC_BASE_URL" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
     assert "ANTHROPIC_API_KEY" not in env
+    assert "ANTHROPIC_MODEL" not in env
 
 
 @pytest.mark.asyncio
@@ -441,6 +467,7 @@ def test_registry_wires_anthropic_env_fields_for_claude_code():
             api_key="local-key",
         )
     )
+    assert executor.model == "qwen3-coder"
     assert executor.anthropic_base_url == "http://localhost:11434"
     assert executor.anthropic_auth_token == "local-token"
     assert executor.anthropic_api_key == "local-key"
