@@ -7,11 +7,11 @@ from loom.config import LoomConfig
 
 runner = CliRunner()
 
-# Answers for the 11 prompts in config_template.yml, in order:
+# Answers for the 12 prompts in config_template.yml, in order:
 # provider, model, endpoint, api_key, auth_token, autonomous.enabled,
 # max_generated_tickets, max_active_worktrees, max_parallel_agents,
-# max_review_iterations, max_dependency_depth
-ANSWERS = "claude-code\nopus\n\n\n\ny\n30\n\n\n\n\n"
+# max_review_iterations, max_dependency_depth, logging.log_executor_calls
+ANSWERS = "claude-code\nopus\n\n\n\ny\n30\n\n\n\n\n\n"
 
 
 def _init(tmp_git_repo: Path, monkeypatch) -> None:
@@ -51,8 +51,8 @@ def test_configure_reruns_using_previous_answers_as_new_defaults(tmp_git_repo: P
     _init(tmp_git_repo, monkeypatch)
     runner.invoke(app, ["configure"], input=ANSWERS)
 
-    # Second run: accept every default by pressing enter for all 11 prompts.
-    second = runner.invoke(app, ["configure"], input="\n" * 11)
+    # Second run: accept every default by pressing enter for all 12 prompts.
+    second = runner.invoke(app, ["configure"], input="\n" * 12)
     assert second.exit_code == 0, second.output
     assert "[claude-code]" in second.output
     assert "[opus]" in second.output
@@ -67,9 +67,9 @@ def test_configure_reruns_using_previous_answers_as_new_defaults(tmp_git_repo: P
 def test_configure_mock_provider_skips_executor_specific_prompts(tmp_git_repo: Path, monkeypatch):
     _init(tmp_git_repo, monkeypatch)
 
-    # Only 7 prompts for mock: provider + the 6 autonomous fields — model/
-    # endpoint/api_key/auth_token are all irrelevant to mock and skipped.
-    result = runner.invoke(app, ["configure"], input="mock\n" + "\n" * 6)
+    # Only 8 prompts for mock: provider + the 6 autonomous fields + logging —
+    # model/endpoint/api_key/auth_token are all irrelevant to mock and skipped.
+    result = runner.invoke(app, ["configure"], input="mock\n" + "\n" * 7)
 
     assert result.exit_code == 0, result.output
     assert "Model name" not in result.output
@@ -86,7 +86,7 @@ def test_configure_auth_token_only_prompted_for_claude_code(tmp_git_repo: Path, 
     _init(tmp_git_repo, monkeypatch)
 
     # openai needs model/endpoint/api_key but not auth_token (claude-code only).
-    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-test123\n" + "\n" * 6
+    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-test123\n" + "\n" * 7
     result = runner.invoke(app, ["configure"], input=answers)
 
     assert result.exit_code == 0, result.output
@@ -101,7 +101,7 @@ def test_configure_auth_token_only_prompted_for_claude_code(tmp_git_repo: Path, 
 def test_configure_secret_values_are_split_into_gitignored_file(tmp_git_repo: Path, monkeypatch):
     _init(tmp_git_repo, monkeypatch)
 
-    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-super-secret\n" + "\n" * 6
+    answers = "openai\ngpt-4\nhttp://example.com/v1\nsk-super-secret\n" + "\n" * 7
     result = runner.invoke(app, ["configure"], input=answers)
     assert result.exit_code == 0, result.output
 

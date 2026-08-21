@@ -119,6 +119,8 @@ autonomous:
   max_parallel_agents: 4
   max_review_iterations: 3
   max_dependency_depth: 4
+logging:
+  log_executor_calls: true  # traces every executor call to .loom/logs/executor_calls.jsonl — see Debugging below
 ```
 
 `api_key` and `auth_token` never actually get written into `config.yaml` — run
@@ -205,6 +207,34 @@ Everything not explicitly allowed still falls back to Claude Code's normal
 creating new tickets from discovered work — is a separate, unimplemented
 piece of autonomous mode; enabling it here does not turn that on.
 
+## Debugging & observability
+
+Every `plan`/`implement`/`review`/`fix` call — whichever executor is
+configured — is traced to `.loom/logs/executor_calls.jsonl`: prompt, raw
+output, duration, and status, one JSON object per line. This is on by
+default (`logging.log_executor_calls: true`) precisely because a parsing
+failure (`MissingStructuredOutput`, `EditApplyError`) is otherwise
+undiagnosable after the fact — the exception message itself also now
+includes a bounded preview of the raw output that failed to parse, so most
+of the time you won't even need to open the log.
+
+```json
+{"name": "ClaudeCodeExecutor.plan", "start_time": "2026-...", "duration_s": 4.2,
+ "status": "OK", "attributes": {"ticket_id": 3, "verb": "plan", "executor": "ClaudeCodeExecutor"},
+ "inputs": {"prompt": "..."}, "outputs": {"raw_output": "..."}, "error": null}
+```
+
+The schema (`name`/`start_time`/`duration_s`/`status`/`inputs`/`outputs`/
+`attributes`/`error`) deliberately mirrors OpenTelemetry/MLflow span
+conventions closely enough that importing it into a real tracing tool later
+wouldn't need much translation — without pulling in a tracing platform (or
+its server/dependency footprint) as a dependency today.
+
+Set `logging.log_executor_calls: false` (or run `loom plan`/`loom work
+--no-log`) for a run whose prompts/outputs you don't want persisted — e.g.
+sensitive repo content. `--log`/`--no-log` overrides the config for just
+that invocation.
+
 ## Interactive prompts
 
 Plain `claude -p` (print/non-interactive mode) has no TTY, so if it ever
@@ -283,6 +313,7 @@ src/loom/
     ollama.py                  # OllamaExecutor: native /api/tags, /api/version routes
     vllm.py                     # VLLMExecutor: dedicated /health route
     file_edit.py                 # SEARCH/REPLACE + CREATE block parsing/application
+    logging_executor.py           # wraps any Executor, traces calls to executor_calls.jsonl
     registry.py                # provider name -> Executor instance
   prompts/
     engine.py                 # renders templates/*.md via {{TOKEN}} substitution

@@ -206,9 +206,23 @@ def new(file: Path = typer.Argument(None, help="Pre-written ticket file to inges
         typer.echo(f"Created {path.relative_to(repo_root)} — edit it, then set status to Ready.")
 
 
+def _log_path_for_run(loom_dir: Path, config: LoomConfig, log: bool | None) -> Path | None:
+    """`--log`/`--no-log` overrides config.logging.log_executor_calls for
+    just this invocation — useful for a run whose prompts/outputs you don't
+    want persisted to .loom/logs/executor_calls.jsonl (e.g. sensitive repo
+    content), without changing the config for every future run."""
+    should_log = config.logging.log_executor_calls if log is None else log
+    return (loom_dir / "logs" / "executor_calls.jsonl") if should_log else None
+
+
 @app.command()
 @_handle_errors
-def plan(spec_file: Path) -> None:
+def plan(
+    spec_file: Path,
+    log: bool | None = typer.Option(
+        None, "--log/--no-log", help="Override logging.log_executor_calls for this run."
+    ),
+) -> None:
     """Plan tickets from a specification file."""
     repo_root = _repo_root()
     loom_dir = _require_loom_dir(repo_root)
@@ -221,6 +235,7 @@ def plan(spec_file: Path) -> None:
         permissions_path=loom_dir / "permissions.yaml",
         state_dir=loom_dir / "state",
         prompt_patterns_path=loom_dir / "prompt_patterns.yaml",
+        log_path=_log_path_for_run(loom_dir, config, log),
     )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     planner = Planner(executor, prompt_engine, store, repo_root=repo_root)
@@ -236,7 +251,11 @@ def plan(spec_file: Path) -> None:
 
 @app.command()
 @_handle_errors
-def work() -> None:
+def work(
+    log: bool | None = typer.Option(
+        None, "--log/--no-log", help="Override logging.log_executor_calls for this run."
+    ),
+) -> None:
     """Run the scheduler: implement and review all currently-ready tickets."""
     repo_root = _repo_root()
     loom_dir = _require_loom_dir(repo_root)
@@ -250,6 +269,7 @@ def work() -> None:
         permissions_path=loom_dir / "permissions.yaml",
         state_dir=loom_dir / "state",
         prompt_patterns_path=loom_dir / "prompt_patterns.yaml",
+        log_path=_log_path_for_run(loom_dir, config, log),
     )
     prompt_engine = PromptEngine(standards_path=loom_dir / "standards.md")
     worker = Worker(executor, prompt_engine, git_workspace)

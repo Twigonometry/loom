@@ -70,3 +70,8 @@
   prompt: Max ticket dependency depth
   default: 4
   type: int
+
+- path: logging.log_executor_calls
+  prompt: Log every executor call (prompt + output) to .loom/logs/executor_calls.jsonl
+  default: true
+  type: bool

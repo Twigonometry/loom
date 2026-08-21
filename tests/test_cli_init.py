@@ -99,6 +99,31 @@ def test_cli_plan_and_work_with_mock_executor(tmp_git_repo: Path, monkeypatch):
     assert "Done" in status_result.output
 
 
+def test_cli_plan_logs_executor_calls_by_default(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+
+    spec_file = tmp_git_repo / "spec.md"
+    spec_file.write_text("Build a small feature.", encoding="utf-8")
+    runner.invoke(app, ["plan", str(spec_file)])
+
+    log_path = tmp_git_repo / ".loom" / "logs" / "executor_calls.jsonl"
+    assert log_path.exists()
+    assert '"verb": "plan"' in log_path.read_text(encoding="utf-8")
+
+
+def test_cli_plan_no_log_flag_suppresses_logging(tmp_git_repo: Path, monkeypatch):
+    monkeypatch.chdir(tmp_git_repo)
+    runner.invoke(app, ["init"], input="n\n")
+
+    spec_file = tmp_git_repo / "spec.md"
+    spec_file.write_text("Build a small feature.", encoding="utf-8")
+    result = runner.invoke(app, ["plan", str(spec_file), "--no-log"])
+
+    assert result.exit_code == 0, result.output
+    assert not (tmp_git_repo / ".loom" / "logs" / "executor_calls.jsonl").exists()
+
+
 def test_cli_answer_no_pending_prompt_fails(tmp_git_repo: Path, monkeypatch):
     monkeypatch.chdir(tmp_git_repo)
     runner.invoke(app, ["init"], input="n\n")

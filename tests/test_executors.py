@@ -26,6 +26,24 @@ def test_extract_yaml_block_missing_raises():
         extract_yaml_block("no fenced block here")
 
 
+def test_extract_yaml_block_missing_error_includes_raw_output():
+    with pytest.raises(MissingStructuredOutput, match="the model actually said this"):
+        extract_yaml_block("the model actually said this instead of a yaml block")
+
+
+def test_extract_yaml_block_invalid_yaml_error_includes_raw_output():
+    text = "```yaml\nkey: [unclosed\n```"
+    with pytest.raises(MissingStructuredOutput, match="unclosed"):
+        extract_yaml_block(text)
+
+
+def test_extract_yaml_block_truncates_very_long_output():
+    from loom.executors.parsing import _PREVIEW_LIMIT
+
+    with pytest.raises(MissingStructuredOutput, match="truncated"):
+        extract_yaml_block("x" * (_PREVIEW_LIMIT + 500))
+
+
 def test_extract_tickets_list_from_normal_dict():
     assert extract_tickets_list({"tickets": [{"title": "A"}]}) == [{"title": "A"}]
 
@@ -315,6 +333,21 @@ async def test_openai_executor_health_false_on_http_error():
 def test_registry_builds_mock_executor():
     executor = build_executor(ExecutorConfig(provider="mock"))
     assert isinstance(executor, MockExecutor)
+
+
+def test_registry_wraps_in_logging_executor_when_log_path_given(tmp_path: Path):
+    from loom.executors.logging_executor import LoggingExecutor
+
+    executor = build_executor(ExecutorConfig(provider="mock"), log_path=tmp_path / "calls.jsonl")
+    assert isinstance(executor, LoggingExecutor)
+    assert isinstance(executor.inner, MockExecutor)
+
+
+def test_registry_does_not_wrap_when_log_path_omitted():
+    from loom.executors.logging_executor import LoggingExecutor
+
+    executor = build_executor(ExecutorConfig(provider="mock"))
+    assert not isinstance(executor, LoggingExecutor)
 
 
 def test_registry_builds_claude_code_executor():

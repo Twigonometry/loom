@@ -30,6 +30,14 @@ _CREATE_RE = re.compile(
     re.DOTALL,
 )
 
+_PREVIEW_LIMIT = 2000
+
+
+def _preview(text: str) -> str:
+    if len(text) <= _PREVIEW_LIMIT:
+        return text
+    return text[:_PREVIEW_LIMIT] + f"\n... ({len(text) - _PREVIEW_LIMIT} more characters truncated)"
+
 EDIT_FORMAT_INSTRUCTIONS = """\
 You cannot edit files directly. Express every change as a fenced edit block
 instead, using exactly this format (one block per change):
@@ -81,6 +89,9 @@ def apply_edit_blocks(worktree: Path, text: str) -> list[Path]:
         changed.append(path)
 
     if not changed:
-        raise EditApplyError("No SEARCH/REPLACE or CREATE blocks found in model output")
+        raise EditApplyError(
+            f"No SEARCH/REPLACE or CREATE blocks found in model output. "
+            f"Raw output was:\n{_preview(text)}"
+        )
 
     return changed

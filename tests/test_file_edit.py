@@ -76,3 +76,8 @@ def test_search_block_matching_multiple_times_raises(tmp_path: Path):
 def test_no_blocks_found_raises(tmp_path: Path):
     with pytest.raises(EditApplyError, match="No SEARCH/REPLACE or CREATE blocks"):
         apply_edit_blocks(tmp_path, "just some prose, no edit blocks")
+
+
+def test_no_blocks_found_error_includes_raw_output(tmp_path: Path):
+    with pytest.raises(EditApplyError, match="the model actually said this"):
+        apply_edit_blocks(tmp_path, "the model actually said this instead of an edit block")

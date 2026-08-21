@@ -11,6 +11,7 @@ from pathlib import Path
 from loom.config import AutonomousConfig, ExecutorConfig
 from loom.executors.base import Executor
 from loom.executors.claude_code import ClaudeCodeExecutor
+from loom.executors.logging_executor import LoggingExecutor
 from loom.executors.mock import MockExecutor
 from loom.executors.ollama import DEFAULT_ENDPOINT as OLLAMA_DEFAULT_ENDPOINT
 from loom.executors.ollama import OllamaExecutor
@@ -24,12 +25,12 @@ class UnknownExecutorProvider(Exception):
     pass
 
 
-def build_executor(
+def _build_provider_executor(
     config: ExecutorConfig,
-    autonomous: AutonomousConfig | None = None,
-    permissions_path: Path | None = None,
-    state_dir: Path | None = None,
-    prompt_patterns_path: Path | None = None,
+    autonomous: AutonomousConfig | None,
+    permissions_path: Path | None,
+    state_dir: Path | None,
+    prompt_patterns_path: Path | None,
 ) -> Executor:
     if config.provider == "mock":
         return MockExecutor()
@@ -72,3 +73,24 @@ def build_executor(
             api_key=config.api_key,
         )
     raise UnknownExecutorProvider(f"Unknown executor provider: {config.provider!r}")
+
+
+def build_executor(
+    config: ExecutorConfig,
+    autonomous: AutonomousConfig | None = None,
+    permissions_path: Path | None = None,
+    state_dir: Path | None = None,
+    prompt_patterns_path: Path | None = None,
+    log_path: Path | None = None,
+) -> Executor:
+    """Builds the provider-specific executor, then wraps it in
+    LoggingExecutor when `log_path` is given — centralized here so every
+    CLI command that calls build_executor() gets call tracing uniformly,
+    regardless of provider, without Planner/Worker/Reviewer/Scheduler ever
+    needing to know it's there."""
+    executor = _build_provider_executor(
+        config, autonomous, permissions_path, state_dir, prompt_patterns_path
+    )
+    if log_path is not None:
+        return LoggingExecutor(executor, log_path)
+    return executor

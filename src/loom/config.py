@@ -47,9 +47,19 @@ class AutonomousConfig(BaseModel):
     max_dependency_depth: int = 4
 
 
+class LoggingConfig(BaseModel):
+    # Opt-out, not opt-in: every executor call (prompt/output/timing) is
+    # traced to .loom/logs/executor_calls.jsonl by default — a parsing
+    # failure is otherwise undiagnosable after the fact. Set false, or pass
+    # --no-log to `loom plan`/`loom work`, for a run whose prompts/outputs
+    # you don't want persisted to disk.
+    log_executor_calls: bool = True
+
+
 class LoomConfig(BaseModel):
     executor: ExecutorConfig = Field(default_factory=ExecutorConfig)
     autonomous: AutonomousConfig = Field(default_factory=AutonomousConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
     @classmethod
     def load(cls, path: Path) -> "LoomConfig":
